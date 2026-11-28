@@ -10,6 +10,15 @@ import {
 } from "@/lib/model/loader";
 import { type PixelSource, drawModelInput } from "@/lib/model/preprocess";
 import { Icon } from "@/components/ui/icon";
+import { requestImageUpload, saveInspection } from "@/app/panel/inspeccion/actions";
+import {
+  persistManualInspection,
+  type PendingManualInspection,
+  type SaveDeps,
+  type Target,
+} from "@/lib/inspections/manual-save";
+import type { RecordInspectionInput } from "@/lib/inspections/schema";
+import { SaveStatus, TargetPicker, useInspectionTarget, type SaveState } from "./record-panel";
 
 type ModelState =
   | { status: "idle" }
@@ -36,6 +45,18 @@ const backendText = {
   cpu: "CPU (lento)",
 } as const;
 
+/** Subida a R2 con URL prefirmada y registro por Server Action (ADR 0005). */
+const saveDeps: SaveDeps = {
+  requestUpload: () => requestImageUpload(),
+  put: async (url, headers, body) => (await fetch(url, { method: "PUT", headers, body })).status,
+  save: (input) => saveInspection(input as RecordInspectionInput),
+};
+
+const toJpeg = (canvas: HTMLCanvasElement) =>
+  new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Sin foto"))), "image/jpeg", 0.85),
+  );
+
 const percent = (value: number) =>
   `${(value * 100).toLocaleString("es-PE", { maximumFractionDigits: 1 })} %`;
 
@@ -52,6 +73,35 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
   const [inputError, setInputError] = useState<string | null>(null);
   const modelRef = useRef<InspectionModel | null>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
+  const target = useInspectionTarget();
+  const pendingRef = useRef<PendingManualInspection | null>(null);
+  const [saveState, setSaveState] = useState<SaveState>({ status: "idle" });
+  const saving = saveState.status === "saving";
+
+  /** Registra la captura pendiente; la conserva si falla para poder reintentar (HU35-T03). */
+  const register = useCallback(async (to: Partial<Target>) => {
+    const pending = pendingRef.current;
+    if (!pending) return;
+    if (!to.batchId) {
+      setSaveState({ status: "waiting" });
+      return;
+    }
+    setSaveState({ status: "saving" });
+    const outcome = await persistManualInspection(
+      pending,
+      { batchId: to.batchId, ...(to.shiftId ? { shiftId: to.shiftId } : {}) },
+      saveDeps,
+    );
+    if (pendingRef.current?.clientId !== pending.clientId) return;
+    if (outcome.ok) {
+      pendingRef.current = null;
+      setSaveState({ status: "saved", id: outcome.id });
+    } else {
+      pendingRef.current = outcome.pending;
+      setSaveState({ status: "error", message: outcome.message, retryable: outcome.retryable });
+    }
+  }, []);
+
   const reportInputError = useCallback((message: string | null) => {
     setInputError(message);
     if (message) setResult(null);
@@ -116,18 +166,43 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
     setBusy(true);
     setInputError(null);
     setResult(null);
+    pendingRef.current = null;
+    setSaveState({ status: "idle" });
+    let prediction: Prediction;
+    const capturedAt = new Date().toISOString();
     try {
       drawModelInput(source, canvas, model.info.input);
-      const prediction = await model.predict(canvas);
+      prediction = await model.predict(canvas);
       setResult({ ...prediction, label });
     } catch {
       setInputError(
         "No se pudo inspeccionar la imagen. Comprueba el encuadre y vuelve a intentarlo.",
       );
-    } finally {
       setBusy(false);
+      return;
     }
-  }, []);
+    try {
+      const { backend } = model.info;
+      pendingRef.current = {
+        clientId: crypto.randomUUID(),
+        photo: await toJpeg(canvas),
+        source: mode === "camera" ? "CAMERA" : "UPLOAD",
+        modelVersion: model.info.version,
+        predictedVerdict: prediction.verdict,
+        confidence: prediction.confidence,
+        thresholdApplied: model.info.threshold,
+        inferenceMs: prediction.inferenceMs,
+        ...(backend === "webgl" ? { backend: "WEBGL" as const } : backend === "wasm" ? { backend: "WASM" as const } : {}),
+        capturedAt,
+      };
+    } catch {
+      setSaveState({ status: "error", message: "No se pudo preparar la foto de la captura.", retryable: false });
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    void register({ batchId: target.batchId, shiftId: target.shiftId });
+  }, [mode, register, target.batchId, target.shiftId]);
 
   const ready = modelState.status === "ready";
 
@@ -155,15 +230,29 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
             </div>
           </div>
           <div className="mt-5">
+            <TargetPicker
+              state={target.state}
+              batchId={target.batchId}
+              shiftId={target.shiftId}
+              disabled={saving}
+              onBatch={(id) => {
+                target.chooseBatch(id);
+                if (saveState.status === "waiting") void register({ batchId: id, shiftId: target.shiftId });
+              }}
+              onShift={target.chooseShift}
+              onRefresh={() => void target.refresh()}
+            />
+          </div>
+          <div className="mt-5">
             {mode === "upload" ? (
               <UploadInput
-                disabled={!ready || busy}
+                disabled={!ready || busy || saving}
                 onImage={inspect}
                 onError={reportInputError}
               />
             ) : (
               <CameraInput
-                disabled={!ready || busy}
+                disabled={!ready || busy || saving}
                 onFrame={inspect}
                 onError={reportInputError}
               />
@@ -196,10 +285,15 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
               ) : (
                 <p className="leading-7 text-muted-foreground">
                   Sube una foto de la pieza o usa la cámara. El análisis se hace
-                  en este navegador: la imagen no sale de tu equipo.
+                  en este navegador; al registrar la inspección, la foto se guarda
+                  en el almacenamiento privado de tu empresa.
                 </p>
               )}
             </div>
+            <SaveStatus
+              state={saveState}
+              onRetry={() => void register({ batchId: target.batchId, shiftId: target.shiftId })}
+            />
             <figure className="flex flex-col gap-2 border-t border-border pt-5">
               <canvas
                 ref={previewRef}
@@ -239,9 +333,9 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
         <h2 id="flujo-inspeccion" className="font-semibold">Flujo de inspección</h2>
         <ol className="mt-4 grid gap-4 sm:grid-cols-3">
           {[
-            ["1", "Selecciona el origen", "Usa la cámara o sube una imagen."],
+            ["1", "Elige lote y origen", "Selecciona el lote y usa la cámara o sube una imagen."],
             ["2", "Analiza la pieza", "Encuadra la pieza y ejecuta la inspección."],
-            ["3", "Revisa el resultado", "Consulta el veredicto y la confianza."],
+            ["3", "Queda registrada", "Revisa el veredicto; la foto y el resultado se guardan en el historial."],
           ].map(([number, title, description]) => (
             <li key={number} className="flex items-start gap-3">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-sm font-bold text-primary">{number}</span>

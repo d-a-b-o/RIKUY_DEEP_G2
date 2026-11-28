@@ -10,7 +10,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 describe.skipIf(!process.env.DATABASE_URL)("trazabilidad de inspecciones (HU24)", async () => {
   const { getDb } = await import("@/lib/db");
   const { buildImageKey } = await import("@/lib/storage/r2");
-  const { correctVerdict, getInspectionTrace, InspectionError, loadActor, recordInspection } = await import("./service");
+  const { correctVerdict, getInspectionTrace, getManualInspectionContext, InspectionError, loadActor, recordInspection } =
+    await import("./service");
   type Actor = import("./service").Actor;
 
   const db = getDb();
@@ -299,6 +300,24 @@ describe.skipIf(!process.env.DATABASE_URL)("trazabilidad de inspecciones (HU24)"
       await expectCode(correctVerdict(deps, ctx.inspector, { inspectionId: id, newVerdict: "OK", reason: "Sin cambios" }), "INVALID");
       await expectCode(correctVerdict(deps, ctx.viewer, { inspectionId: id, newVerdict: "DEFECTIVE", reason: "Motivo" }), "FORBIDDEN");
       await expectCode(correctVerdict(deps, ctx.outsider, { inspectionId: id, newVerdict: "DEFECTIVE", reason: "Motivo" }), "NOT_FOUND");
+    });
+  });
+
+  describe("contexto de la inspección manual (HU35-T02)", () => {
+    it("lista solo lotes abiertos y turnos activos de la empresa, con el turno de la hora actual", async () => {
+      const at = new Date("2026-11-28T15:00:00Z"); // 10:00 en Lima: turno Mañana.
+      const context = await getManualInspectionContext({ ...deps, now: () => at }, ctx.inspector);
+      expect(context.batches.map((b) => b.id)).toEqual([ctx.batch]);
+      expect(context.batches[0]).toMatchObject({ code: "L-1", mold: "M-1", part: "P-1 · Impulsor" });
+      expect(context.shifts.map((s) => s.name)).toEqual(["Mañana", "Noche"]);
+      expect(context.shifts[0]).toMatchObject({ start: "06:00", end: "14:00" });
+      expect(context.activeShiftId).toBe(ctx.morning);
+      expect(context.batches.some((b) => b.id === ctx.otherBatch)).toBe(false);
+    });
+
+    it("la estación y el visualizador no la usan", async () => {
+      await expectCode(getManualInspectionContext(deps, ctx.station), "FORBIDDEN");
+      await expectCode(getManualInspectionContext(deps, ctx.viewer), "FORBIDDEN");
     });
   });
 

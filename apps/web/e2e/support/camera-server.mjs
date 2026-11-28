@@ -21,6 +21,8 @@ const { outputFiles } = await build({
   define: { "process.env.NODE_ENV": '"production"' },
   alias: {
     "@/lib/model/loader": path.join(root, "e2e/support/camera-model.ts"),
+    "@/app/panel/inspeccion/actions": path.join(root, "e2e/support/camera-actions.ts"),
+    "next/link": path.join(root, "e2e/support/camera-link.tsx"),
     "@": path.join(root, "src"),
   },
 });

@@ -321,3 +321,56 @@ export async function getInspectionTrace(deps: ServiceDeps, actor: Actor, inspec
     imageUrl: inspection.imageKey && storageReady ? createImageReadUrl(inspection.imageKey) : null,
   };
 }
+
+// ─── Contexto de la inspección manual (HU35-T02) ───────────────────────────
+
+export type ManualInspectionContext = {
+  batches: { id: string; code: string; mold: string; part: string }[];
+  shifts: { id: string; name: string; start: string; end: string }[];
+  /** Turno que cubre la hora actual en la zona de la empresa, si hay alguno. */
+  activeShiftId: string | null;
+};
+
+/** Hora local HH:MM de una columna TIME (Prisma la devuelve en 1970-01-01 UTC). */
+const timeOfDay = (time: Date) => time.toISOString().slice(11, 16);
+
+/**
+ * Lotes abiertos y turnos activos de la empresa del actor, para que el
+ * inspector elija dónde se registra la inspección. Solo roles que registran
+ * inspecciones manuales (regla 10).
+ */
+export async function getManualInspectionContext(
+  deps: ServiceDeps,
+  actor: Actor,
+): Promise<ManualInspectionContext> {
+  const { db } = deps;
+  const companyId = requireCompany(actor);
+  if (!canRecord(actor.role, "CAMERA")) {
+    throw new InspectionError("FORBIDDEN", "Tu rol no puede registrar inspecciones");
+  }
+  const [company, batches, shifts] = await Promise.all([
+    db.company.findUniqueOrThrow({ where: { id: companyId }, select: { timezone: true } }),
+    db.batch.findMany({
+      where: { companyId, status: "OPEN" },
+      orderBy: { openedAt: "desc" },
+      take: 100,
+      select: { id: true, code: true, mold: { select: { code: true, part: { select: { code: true, name: true } } } } },
+    }),
+    db.shift.findMany({
+      where: { companyId, active: true },
+      orderBy: { startTime: "asc" },
+      select: { id: true, name: true, startTime: true, endTime: true },
+    }),
+  ]);
+  const now = deps.now?.() ?? new Date();
+  return {
+    batches: batches.map((b) => ({
+      id: b.id,
+      code: b.code,
+      mold: b.mold.code,
+      part: `${b.mold.part.code} · ${b.mold.part.name}`,
+    })),
+    shifts: shifts.map((s) => ({ id: s.id, name: s.name, start: timeOfDay(s.startTime), end: timeOfDay(s.endTime) })),
+    activeShiftId: findActiveShift(shifts, now, company.timezone)?.id ?? null,
+  };
+}
