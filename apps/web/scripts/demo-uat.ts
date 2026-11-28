@@ -3,7 +3,7 @@
  *
  * Uso (desde apps/web):
  *   DIRECT_URL="<cadena directa>" npm run demo:uat
- *   DIRECT_URL="<cadena directa>" npm run demo:uat -- --modelo 0.9.0 --umbral 0.2437 --fotos ./defectos
+ *   DIRECT_URL="<cadena directa>" npm run demo:uat -- --modelo 0.9.0 --umbral 0.2437
  *
  * Crea, si no existen, una planta completa para el guion de docs/pruebas/uat-guion.md:
  * empresa «Planta piloto RikuyDeep (UAT)», pieza, moldes, tres turnos, un lote
@@ -16,19 +16,17 @@
  * veredictos corregidos. Las inspecciones son inmutables (ADR 0004): si la planta
  * ya tiene inspecciones, el histórico no se vuelve a generar.
  *
- * Fotos: las inspecciones defectuosas necesitan foto (regla 9). Con --fotos y las
- * variables R2_* configuradas, sube esas JPG a R2 y las usa; sin ellas, las claves
- * quedan sin objeto y el detalle de esas inspecciones históricas no muestra imagen.
+ * Fotos: las inspecciones defectuosas necesitan clave de foto (regla 9). El script
+ * genera la clave pero no sube archivos, así que el detalle de esas inspecciones
+ * históricas no muestra imagen. Las fotos reales salen de las inspecciones que se
+ * hacen en vivo durante la UAT, que suben la imagen por el flujo normal (ADR 0005).
  */
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { hashPassword } from "better-auth/crypto";
 import { config } from "dotenv";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient, type Prisma, type Role } from "../src/generated/prisma/client";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "../src/lib/auth/config";
-import { presignUrl } from "../src/lib/storage/sigv4";
 import { createPrompter } from "./prompt";
 
 config({ path: [".env.local", ".env"], quiet: true });
@@ -38,7 +36,7 @@ const COMPANY = "Planta piloto RikuyDeep (UAT)";
 const DOMAIN = "uat.rikuydeep.test";
 const TIME_ZONE = "America/Lima";
 
-type Args = { modelo: string; umbral: string; dias: number; fotos?: string };
+type Args = { modelo: string; umbral: string; dias: number };
 
 function parseArgs(argv: string[]): Args {
   const args: Args = { modelo: "1.0.0", umbral: "0.2649", dias: 7 };
@@ -48,7 +46,6 @@ function parseArgs(argv: string[]): Args {
     if (flag === "--modelo") args.modelo = value;
     else if (flag === "--umbral") args.umbral = value;
     else if (flag === "--dias") args.dias = Math.max(1, Math.min(30, Number(value) || 7));
-    else if (flag === "--fotos") args.fotos = value;
     else continue;
     i += 1;
   }
@@ -81,30 +78,6 @@ const time = (hhmm: string) => new Date(`1970-01-01T${hhmm}:00.000Z`);
 const limaInstant = (day: Date, hour: number, minute: number) =>
   new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), hour + 5, minute));
 
-type Uploader = ((key: string) => Promise<void>) | null;
-
-function photoUploader(folder: string | undefined): Uploader {
-  if (!folder) return null;
-  const names = ["R2_ENDPOINT_URL", "R2_IMAGES_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"];
-  const missing = names.filter((name) => !process.env[name]);
-  if (missing.length) throw new Error(`--fotos necesita ${missing.join(", ")}`);
-  const files = readdirSync(folder).filter((name) => /\.jpe?g$/i.test(name));
-  if (files.length === 0) throw new Error(`No hay archivos .jpg en ${folder}`);
-  let next = 0;
-  return async (key) => {
-    const body = readFileSync(join(folder, files[next++ % files.length]));
-    const url = presignUrl({
-      method: "PUT",
-      url: `${process.env.R2_ENDPOINT_URL!.replace(/\/+$/, "")}/${encodeURIComponent(process.env.R2_IMAGES_BUCKET!)}/${key}`,
-      credentials: { accessKeyId: process.env.R2_ACCESS_KEY_ID!, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY! },
-      region: "auto",
-      expiresIn: 300,
-    });
-    const response = await fetch(url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body });
-    if (!response.ok) throw new Error(`R2 respondió ${response.status} al subir ${key}`);
-  };
-}
-
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const connectionString = process.env.DIRECT_URL ?? process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
@@ -112,7 +85,6 @@ async function main() {
     console.error("Configura DIRECT_URL o DATABASE_URL (en .env.local o en el entorno) antes de ejecutar este script.");
     process.exit(1);
   }
-  const upload = photoUploader(args.fotos);
 
   const prompt = createPrompter();
   let password: string;
@@ -235,7 +207,6 @@ async function main() {
       const random = seeded(20261201);
       const today = new Date();
       const rows: (Prisma.InspectionCreateManyInput & { id: string; capturedAt: Date })[] = [];
-      const defectKeys: string[] = [];
       for (let d = args.dias; d >= 1; d -= 1) {
         const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - d));
         const batch = d > Math.ceil(args.dias / 2) ? closedBatch : openBatch;
@@ -252,7 +223,6 @@ async function main() {
             const imageKey = defective
               ? `companies/${company.id}/inspections/${capturedAt.getUTCFullYear()}/${String(capturedAt.getUTCMonth() + 1).padStart(2, "0")}/${id}.jpg`
               : null;
-            if (imageKey) defectKeys.push(imageKey);
             rows.push({
               id,
               companyId: company.id,
@@ -276,10 +246,6 @@ async function main() {
             });
           }
         }
-      }
-      if (upload) {
-        console.log(`Subiendo ${defectKeys.length} fotos de piezas defectuosas a R2…`);
-        for (const key of defectKeys) await upload(key);
       }
       await db.$transaction(async (tx) => {
         await tx.inspection.createMany({ data: rows });
@@ -324,7 +290,7 @@ async function main() {
     console.log(`  Estación «${station.name}» asignada al lote abierto L-UAT-02. Modelo registrado: ${model.version}.`);
     console.log(
       created
-        ? `  Histórico: ${created} inspecciones de los últimos ${args.dias} días${upload ? " con fotos en R2" : " (defectuosas sin foto: usa --fotos)"}.`
+        ? `  Histórico: ${created} inspecciones de los últimos ${args.dias} días; las defectuosas no tienen foto subida.`
         : `  Histórico: ya existía (${existing} inspecciones); no se generó de nuevo.`,
     );
   } finally {
