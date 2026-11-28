@@ -5,6 +5,20 @@ Este documento describe código disponible, no una certificación del despliegue
 Historia: [RIKDP-46](https://dbravoo.atlassian.net/browse/RIKDP-46).
 [Contratos](inspeccion-manual-contratos.md) · [Reproducción](../pruebas/hu35-reproduccion.md) · [Resultados](../ui-ux/RIKDP-289-resultados.md).
 
+## Actualización del 2026-11-28: la inspección manual ya se registra
+
+Desde RIKDP-192, 193 y 194, `/panel/inspeccion` completa la secuencia pendiente que describe esta auditoría:
+
+1. **Lote y turno.** El inspector elige un lote abierto de su empresa. El turno se elige a mano o queda en «Automático», y entonces el servidor usa el turno activo a la hora de captura. La acción es `loadInspectionContext` y el servicio, `getManualInspectionContext`. El último lote elegido se recuerda en el equipo.
+2. **Foto.** Tras el veredicto, el recorte que analizó el modelo se guarda como JPG (calidad 0,85).
+3. **Registro.** La pantalla pide la URL firmada (`requestImageUpload`), sube la foto a R2 con PUT y registra la inspección (`saveInspection`) con un `clientId` generado en el navegador. El origen es `CAMERA` o `UPLOAD`. Este flujo está en `persistManualInspection`, en `src/lib/inspections/manual-save.ts`.
+4. **Errores y reintento.** Si falla la subida, el registro o la red, la captura se conserva y «Reintentar registro» la vuelve a enviar con el mismo `clientId`, así que no se duplica. Una foto que ya subió no se vuelve a subir. Si R2 responde que no existe, el siguiente intento la sube de nuevo. Los errores de permiso, de modelo no registrado o de almacenamiento sin configurar no ofrecen reintento.
+5. **Confirmación.** Al guardarse, la pantalla muestra «Inspección registrada» con el enlace al detalle.
+
+Pruebas: `manual-save.test.ts` (unitarias), `service.test.ts` (contexto por empresa) y `e2e/inspection-save.spec.ts`. Esta última usa el modelo real y un R2 simulado, y cubre el registro con foto, la falla de subida, el reintento sin duplicar y axe.
+
+Siguen pendientes el selector de cámara (RIKDP-187) y la prueba con webcam física (RIKDP-191). El resto de este documento es la auditoría original del 2026-11-09.
+
 ## Estado y límite de la integración
 
 La pantalla `/panel/inspeccion` **sí clasifica localmente** una foto o un fotograma de cámara. No genera un archivo JPG, no elige lote/turno, no solicita URL firmada ni llama a `saveInspection`. Por tanto, ver un veredicto no significa haber registrado una inspección. La caché de modelos no es una cola de capturas manuales.

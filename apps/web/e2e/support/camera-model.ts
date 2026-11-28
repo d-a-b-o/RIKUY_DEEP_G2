@@ -36,3 +36,7 @@ export async function loadInspectionModel(): Promise<InspectionModel> {
     dispose() {},
   };
 }
+
+export function modelLoadFailure(): { message: string; retryable: boolean } {
+  return { message: "No se pudo preparar el modelo simulado.", retryable: true };
+}

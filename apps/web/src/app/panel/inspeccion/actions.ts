@@ -5,11 +5,13 @@ import { authorize, ForbiddenError, type Permission } from "@/lib/authz";
 import { getDb, isDatabaseConfigured } from "@/lib/db";
 import {
   correctVerdict,
+  getManualInspectionContext,
   InspectionError,
   loadActor,
   recordInspection,
   type Actor,
   type InspectionErrorCode,
+  type ManualInspectionContext,
 } from "@/lib/inspections/service";
 import type { CorrectVerdictInput, RecordInspectionInput } from "@/lib/inspections/schema";
 import { canRecord } from "@/lib/inspections/rules";
@@ -87,6 +89,11 @@ export async function requestImageUpload(): Promise<ActionResult<ImageUpload>> {
 /** Paso 3: registra la inspección con la clave de la foto ya subida. */
 export async function saveInspection(input: RecordInspectionInput): Promise<ActionResult<{ id: string; duplicate: boolean }>> {
   return run("inspecciones:crear", "saveInspection", (actor) => recordInspection({ db: getDb() }, actor, input));
+}
+
+/** Lotes abiertos y turnos activos para la inspección manual (HU35-T02). */
+export async function loadInspectionContext(): Promise<ActionResult<ManualInspectionContext>> {
+  return run("inspecciones:crear", "loadInspectionContext", (actor) => getManualInspectionContext({ db: getDb() }, actor));
 }
 
 /** Corrige el veredicto de una inspección como evento nuevo (HU40). */
