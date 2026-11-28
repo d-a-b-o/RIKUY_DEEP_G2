@@ -72,8 +72,13 @@ export function isImageKeyOfCompany(key: string, companyId: string): boolean {
 
 // ─── URLs prefirmadas ──────────────────────────────────────────────────────
 
+/**
+ * URL del objeto. Cada segmento de la clave se codifica: una clave válida no
+ * cambia (solo tiene [0-9a-z./-]) y una manipulada no puede alterar la ruta.
+ */
 function objectUrl(config: R2Config, key: string): string {
-  return `${config.endpoint}/${encodeURIComponent(config.bucket)}/${key}`;
+  const path = key.split("/").map(encodeURIComponent).join("/");
+  return `${config.endpoint}/${encodeURIComponent(config.bucket)}/${path}`;
 }
 
 function sign(config: R2Config, method: "GET" | "PUT" | "HEAD", key: string, expiresIn: number, now?: Date) {
@@ -121,6 +126,8 @@ export async function imageExists(
   config: R2Config = getR2Config(),
   fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
+  // La clave llega del navegador; el servicio ya la validó, pero no se consulta R2 con otra forma.
+  if (!KEY_PATTERN.test(key)) throw new Error("Clave de imagen inválida");
   const response = await fetchImpl(sign(config, "HEAD", key, 60), { method: "HEAD", cache: "no-store" });
   if (response.ok) return true;
   if (response.status === 404) return false;
