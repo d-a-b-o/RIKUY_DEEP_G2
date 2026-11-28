@@ -7,7 +7,7 @@ Prueba de aceptación con un usuario externo, alguien del área de calidad de un
 | Paso | Responsable | Cómo |
 | --- | --- | --- |
 | Entorno | Facilitador | Preview de Vercel de `main` (o producción, si se usa una empresa de prueba). Anotar la URL y el commit. |
-| Datos | Facilitador | Desde `apps/web`: `DIRECT_URL="<cadena directa del entorno>" npm run demo:uat`. Pide escribir «SI» y una contraseña para las 4 cuentas. Con `-- --fotos <carpeta de JPG>` y las variables `R2_*`, sube fotos reales para las piezas defectuosas del histórico. |
+| Datos | Facilitador | Desde `apps/web`: `DIRECT_URL="<cadena directa del entorno>" npm run demo:uat`. Pide escribir «SI» y una contraseña para las 4 cuentas. Las defectuosas del histórico no tienen foto; las fotos reales salen de las inspecciones en vivo de la sesión. |
 | Modelo | Facilitador | El script registra la versión del modelo (por defecto `1.0.0`). Debe coincidir con la `activeVersion` del manifest del entorno: `-- --modelo 0.9.0 --umbral 0.2437`, si fuera el caso. |
 | Cámara | Facilitador | Equipo con webcam, Chrome o Edge actualizado, y una pieza (o foto impresa) bien iluminada. |
 | Estación | Facilitador | Segundo equipo o ventana privada con la cuenta `estacion@…`, para el escenario 5. |
