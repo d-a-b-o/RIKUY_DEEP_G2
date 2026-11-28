@@ -116,4 +116,15 @@ describe("imageExists", () => {
     const fetchImpl = vi.fn(async () => new Response(null, { status: 403 }));
     await expect(imageExists(key, config, fetchImpl)).rejects.toThrow(/403/);
   });
+
+  it.each([
+    "companies/../otro-bucket/x.jpg",
+    `${key}?x-id=GetObject`,
+    "https://evil.example/x.jpg",
+    "",
+  ])("no consulta R2 con una clave que no tiene la forma esperada: %s", async (bad) => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 200 }));
+    await expect(imageExists(bad, config, fetchImpl)).rejects.toThrow(/inválida/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
 });
