@@ -1,4 +1,5 @@
 import path from "node:path";
+import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { Client } from "pg";
@@ -239,5 +240,25 @@ test.describe("Registro de la inspección manual (HU35)", () => {
     await expect(summary).toContainText("Recomendación:");
     expect(await inspectionsOf(inspector.email)).toHaveLength(50);
     await testInfo.attach("resumen-50-imagenes", { body: await summary.innerText(), contentType: "text/plain" });
+  });
+
+  test("HU39 registra el veredicto de una muestra OK y una defectuosa etiquetadas", async ({ page }, testInfo) => {
+    const samples = ["cast_ok_0_1082.jpeg", "cast_def_0_1015.jpeg"].map((file) => path.join(modelDir!, file));
+    test.skip(!samples.every(existsSync), "El fixture autorizado no contiene las dos muestras etiquetadas.");
+    test.setTimeout(120_000);
+    await page.getByRole("button", { name: "Inspeccionar lote" }).click();
+    const input = page.locator('input[type="file"]');
+    await expect(input).toBeEnabled();
+    await input.setInputFiles(samples);
+    const summary = page.getByRole("status", { name: "Resumen del lote" });
+    await expect(summary).toContainText("Registradas: 2", { timeout: 40_000 });
+    await expect(summary).toContainText("Fallidas: 0");
+    const pieces = page.getByRole("list", { name: "Piezas del lote" });
+    for (const file of samples) {
+      const row = pieces.getByRole("listitem").filter({ hasText: path.basename(file) });
+      await expect(row).toContainText(/(OK|Defectuosa) · Confianza/);
+    }
+    expect(await inspectionsOf(inspector.email)).toHaveLength(2);
+    await testInfo.attach("muestras-etiquetadas", { body: await pieces.innerText() + "\n" + await summary.innerText(), contentType: "text/plain" });
   });
 });
