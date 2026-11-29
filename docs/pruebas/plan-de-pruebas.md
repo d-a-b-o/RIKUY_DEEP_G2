@@ -150,13 +150,35 @@ Playwright (`@playwright/test` con TypeScript) es la herramienta de las pruebas 
 | Ubicación | `apps/web/e2e/` con patrón Page Object y fixtures propios. Selectores por rol accesible o `data-testid`. |
 | Navegadores | Proyectos **chromium** y **msedge**. La landing además en 360, 768 y 1280 px. |
 | Etiquetas | **@smoke** en cada PR sobre el preview de Vercel (< 3 min); **@regression** antes de la UAT; **@a11y** con `@axe-core/playwright`. |
-| Autenticación | Un global setup crea un storageState por rol. El código TOTP se genera en el test con otplib. |
-| Webcam | Chromium con `--use-fake-device-for-media-stream`, `--use-fake-ui-for-media-stream` y `--use-file-for-fake-video-capture` con videos .y4m de piezas OK y defectuosas; permiso con `grantPermissions(['camera'])`. |
+| Autenticación | Los fixtures crean cuentas temporales. La prueba de menús obtiene un `storageState` aislado por rol, conserva las cookies en memoria y usa el generador TOTP de Better Auth para Superadmin. |
+| Webcam | Chromium y Edge usan cámara y permisos simulados. Los casos de inspección y latencia aceptan un video Y4M. La estación automática cambia de escena de forma controlada para simular la entrada y salida de las piezas. |
 | TensorFlow.js | La inferencia corre en la página, así que Playwright la ejecuta de verdad. En CI headless se fuerza el backend WASM (o WebGL por SwiftShader) para resultados estables, y se apunta el manifest a una versión fija del modelo para que los veredictos esperados no cambien entre corridas. |
 | Datos | Seed de Postgres por ejecución (rama Neon del preview); cada test crea su propia empresa. |
 | Descargas | Reportes PDF/Excel se validan capturando el evento `download`. |
-| Evidencia | `trace: 'on-first-retry'`, video y captura solo al fallar; el reporte HTML se adjunta al Error en Jira. |
+| Evidencia | La configuración general usa `trace: 'on-first-retry'`. La corrida PT4 conserva trazas, videos y capturas de los casos fallidos para adjuntar al Error en Jira. |
 | Tests inestables | Se marcan **@flaky**, se registra un Error y se corrigen en el sprint. Meta: < 2 %. |
+
+Para ejecutar la regresión PT4 completa, instala Chromium y Microsoft Edge con
+`npx playwright install chromium msedge` y ejecuta `npm run test:pt4` desde
+`apps/web`. La comprobación exige ambos navegadores y falla si algún caso
+queda omitido o solo pasa al reintentar. Los reportes HTML y JSON se guardan en
+`apps/web/playwright-report/`. Las trazas, videos y capturas de fallos quedan
+disponibles en el reporte. RIKDP-183 prueba el menú y el acceso permitido y
+denegado de cada rol con sesiones aisladas en memoria.
+
+La corrida necesita `DATABASE_URL`, `BETTER_AUTH_SECRET`, el modelo de prueba
+(`E2E_MODEL_DIR` y `NEXT_PUBLIC_MODEL_MANIFEST_URL`) y el R2 simulado de las
+pruebas de registro (`E2E_FAKE_R2_PORT` y las variables de almacenamiento
+descritas en [la guía HU39](hu39-pt2-pt3.md)). Para reproducir una cámara con un
+video local, usa `PLAYWRIGHT_CAMERA_VIDEO` con un archivo Y4M. Para acreditar
+la salida en Vercel, configura `PLAYWRIGHT_BASE_URL` con el preview accesible
+y `E2E_REAL_R2=1`. El preview debe usar la misma base de prueba, un bucket
+R2 desechable y el mismo secreto de autenticación que los fixtures.
+
+El 29/11/2026, `npm run test:pt4 -- --workers=2` pasó los 90 casos
+`@regression` sin omisiones (45 en Chromium y 45 en Edge), con un build de
+producción local, PostgreSQL aislado, el modelo TF.js 0.9.0 y R2 simulado.
+La corrida sobre el preview de Vercel sigue pendiente.
 
 ## 5. Pruebas del modelo de IA (PT1, Semana 13)
 

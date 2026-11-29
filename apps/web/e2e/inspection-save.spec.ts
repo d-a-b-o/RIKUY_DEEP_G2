@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { Client } from "pg";
+import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { createAccount, hasDatabase, type TestAccount } from "./support/accounts";
 import { startFakeR2, type FakeR2 } from "./support/fake-r2";
@@ -18,6 +19,22 @@ import { serveModelFixture } from "./support/model";
 const modelDir = process.env.E2E_MODEL_DIR;
 const manifestUrl = process.env.NEXT_PUBLIC_MODEL_MANIFEST_URL;
 const r2Port = Number(process.env.E2E_FAKE_R2_PORT);
+const baseURL = process.env.PLAYWRIGHT_BASE_URL;
+const preview = Boolean(baseURL && !["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseURL).hostname));
+const hasStorage = preview ? process.env.E2E_REAL_R2 === "1" : Boolean(r2Port);
+
+async function failNextUpload(page: Page, mock?: FakeR2) {
+  if (mock) {
+    mock.failNextPuts = 1;
+    return;
+  }
+  let pending = true;
+  await page.route((url) => url.searchParams.has("X-Amz-Signature"), async (route) => {
+    if (!pending || route.request().method() !== "PUT") return route.fallback();
+    pending = false;
+    await route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" } });
+  });
+}
 
 async function withClient<T>(run: (client: Client) => Promise<T>): Promise<T> {
   const client = new Client({ connectionString: process.env.DATABASE_URL });
@@ -67,17 +84,17 @@ async function inspectionsOf(email: string) {
 
 test.describe("Registro de la inspección manual (HU35)", () => {
   test.skip(
-    !hasDatabase() || !modelDir || !manifestUrl || !r2Port,
-    "Necesita DATABASE_URL, E2E_MODEL_DIR, NEXT_PUBLIC_MODEL_MANIFEST_URL y E2E_FAKE_R2_PORT.",
+    !hasDatabase() || !modelDir || !manifestUrl || !hasStorage,
+    "Necesita base y modelo de prueba, y E2E_FAKE_R2_PORT en local o E2E_REAL_R2=1 en preview.",
   );
   test.describe.configure({ mode: "serial" });
 
-  let r2: FakeR2;
+  let r2: FakeR2 | undefined;
   let inspector: TestAccount;
   let batchCode: string;
 
   test.beforeAll(async () => {
-    r2 = await startFakeR2(r2Port);
+    if (!preview) r2 = await startFakeR2(r2Port);
   });
   test.afterAll(async () => {
     await r2?.close();
@@ -106,7 +123,7 @@ test.describe("Registro de la inspección manual (HU35)", () => {
     const rows = await inspectionsOf(inspector.email);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ source: "UPLOAD", batch_code: batchCode });
-    expect([...r2.objects.keys()].some((key) => key.endsWith(rows[0].image_key))).toBe(true);
+    if (r2) expect([...r2.objects.keys()].some((key) => key.endsWith(rows[0].image_key))).toBe(true);
 
     const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
     expect(axe.violations.map(({ id, nodes }) => ({ id, targets: nodes.map((node) => node.target) }))).toEqual([]);
@@ -114,11 +131,18 @@ test.describe("Registro de la inspección manual (HU35)", () => {
     await registro.getByRole("link", { name: "Ver detalle" }).click();
     await expect(page).toHaveURL(new RegExp(`/panel/inspecciones/${rows[0].id}$`));
     await expect(page.getByText(batchCode)).toBeVisible();
+    if (preview) {
+      const photo = page.getByRole("img", { name: /^Pieza .+ inspeccionada el / });
+      await expect.poll(() => photo.evaluate((element) => {
+        const image = element as HTMLImageElement;
+        return image.complete && image.naturalWidth > 0;
+      })).toBe(true);
+    }
   });
 
   test("si la subida falla conserva la captura y el reintento no duplica", async ({ page }) => {
     test.setTimeout(120_000);
-    r2.failNextPuts = 1;
+    await failNextUpload(page, r2);
     await page.locator('input[type="file"]').setInputFiles(path.join(modelDir!, "referencia-ok.png"));
     await expect(page.getByTestId("veredicto")).toBeVisible({ timeout: 30_000 });
 
@@ -132,7 +156,7 @@ test.describe("Registro de la inspección manual (HU35)", () => {
     expect(await inspectionsOf(inspector.email)).toHaveLength(1);
   });
 
-  test("HU39 valida muestras, conserva resultados parciales y recupera solo lo fallido", async ({ page }, testInfo) => {
+  test("HU39 valida muestras, conserva resultados parciales y recupera solo lo fallido", { tag: "@regression" }, async ({ page }, testInfo) => {
     test.setTimeout(120_000);
     await page.getByRole("button", { name: "Inspeccionar lote" }).click();
     const summary = page.getByRole("status", { name: "Resumen del lote" });
@@ -153,7 +177,7 @@ test.describe("Registro de la inspección manual (HU35)", () => {
       const png = canvas.toDataURL("image/png").split(",")[1];
       return { jpeg, png };
     });
-    r2.failNextPuts = 1;
+    await failNextUpload(page, r2);
     await page.locator('input[type="file"]').setInputFiles([
       { name: "pieza-a.jpg", mimeType: "image/jpeg", buffer: Buffer.from(samples.jpeg, "base64") },
       { name: "pieza-b.png", mimeType: "image/png", buffer: Buffer.from(samples.png, "base64") },

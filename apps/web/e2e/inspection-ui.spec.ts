@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { expect, test } from "./fixtures";
 import { hasDatabase } from "./support/accounts";
 import { serveModelFixture } from "./support/model";
+import { fakeCameraArgs } from "./support/fake-camera";
 
 const modelDir = process.env.E2E_MODEL_DIR;
 const manifestUrl = process.env.NEXT_PUBLIC_MODEL_MANIFEST_URL;
@@ -10,10 +11,7 @@ const manifestUrl = process.env.NEXT_PUBLIC_MODEL_MANIFEST_URL;
 // Dispositivo y permiso ficticios de Chromium: nunca se accede a la cámara del usuario.
 test.use({
   launchOptions: {
-    args: [
-      "--use-fake-device-for-media-stream",
-      "--use-fake-ui-for-media-stream",
-    ],
+    args: fakeCameraArgs(),
   },
 });
 
@@ -39,7 +37,7 @@ test.describe("Controles de inspección UI", { tag: "@ui" }, () => {
     await expect(page).toHaveURL(/\/panel\/inspeccion$/);
   });
 
-  test("archivo inválido, foco de teclado y resultado de una imagen real", async ({
+  test("archivo inválido, foco de teclado y resultado de una imagen real", { tag: "@regression" }, async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -80,7 +78,7 @@ test.describe("Controles de inspección UI", { tag: "@ui" }, () => {
     await saveState(page, "resultado");
   });
 
-  test("cambia a cámara y captura un fotograma simulado", async ({ page }) => {
+  test("cambia a cámara y captura un fotograma simulado", { tag: "@regression" }, async ({ page }) => {
     test.setTimeout(120_000);
     await expect(page.getByRole("main").getByRole("status")).toContainText(
       "Modelo",
