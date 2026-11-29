@@ -129,8 +129,16 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Test
-        run: npm test
+      - name: Test con cobertura (mínimo 70 %)
+        run: npm run test:coverage
+
+      - name: Reporte de cobertura web
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-web
+          path: apps/web/coverage/
+          retention-days: 14
 
       - name: Build
         run: npm run build
@@ -208,8 +216,16 @@ jobs:
       - name: Ruff (formato)
         run: ruff format --check .
 
-      - name: Pytest
-        run: pytest
+      - name: Pytest con cobertura (mínimo 80 %)
+        run: pytest --cov --cov-report=term --cov-report=xml:coverage.xml
+
+      - name: Reporte de cobertura ML
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coverage-ml
+          path: ml/coverage.xml
+          retention-days: 14
 
   convenciones:
     permissions:
