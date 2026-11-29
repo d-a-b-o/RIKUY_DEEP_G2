@@ -9,6 +9,7 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run --passWithNoTests",
+    "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
     "test:camera": "playwright test --config playwright.camera.config.ts",
     "test:smoke": "playwright test --grep @smoke",

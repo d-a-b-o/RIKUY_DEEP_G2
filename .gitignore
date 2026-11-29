@@ -37,3 +37,7 @@ mlruns/
 
 
 
+
+# Cobertura de pytest (RIKDP-261)
+ml/.coverage
+ml/coverage.xml
