@@ -1,13 +1,14 @@
 import { expect, test } from "./fixtures";
-import { hasDatabase } from "./support/accounts";
+import { expireResetToken, hasDatabase, latestResetToken, type TestAccount } from "./support/accounts";
 
 /**
  * Inicio de sesión y recuperación de contraseña (HU19).
- * Los casos formales completos son RIKDP-136 y RIKDP-139 (PT4).
+ * Casos formales de PT4: RIKDP-136 (login correcto, incorrecto y bloqueo por
+ * intentos) y RIKDP-139 (enlace de recuperación válido, vencido y reutilizado).
  */
 test.skip(!hasDatabase(), "Necesita DATABASE_URL para crear usuarios de prueba.");
 
-test.describe("Inicio de sesión", () => {
+test.describe("Inicio de sesión (RIKDP-136)", () => {
   test("entra al panel, muestra al usuario y cierra la sesión", { tag: "@smoke" }, async ({ signInPage, account, page }) => {
     await page.goto("/panel");
     await expect(page).toHaveURL(/\/ingresar\?next=%2Fpanel$/);
@@ -51,7 +52,7 @@ test.describe("Inicio de sesión", () => {
   });
 });
 
-test.describe("Recuperación de contraseña", () => {
+test.describe("Recuperación de contraseña (RIKDP-139)", () => {
   test("responde lo mismo exista o no la cuenta", { tag: "@regression" }, async ({ account, page }) => {
     for (const email of [account.email, "nadie@rikuydeep.test"]) {
       await page.goto("/ingresar");
@@ -73,5 +74,58 @@ test.describe("Recuperación de contraseña", () => {
     await page.getByLabel("Repite la contraseña").fill("Nueva-clave-2026");
     await page.getByRole("button", { name: "Guardar contraseña" }).click();
     await expect(page.getByRole("main").getByRole("alert")).toContainText("Pide uno nuevo");
+  });
+  const NEW_PASSWORD = "Nueva-clave-PT4-2026";
+
+  async function requestLink(page: import("@playwright/test").Page, account: TestAccount): Promise<string> {
+    await page.goto("/recuperar");
+    await page.getByLabel("Correo").fill(account.email);
+    await page.getByRole("button", { name: "Enviar enlace" }).click();
+    await expect(page.getByRole("status")).toContainText("Revisa tu correo");
+    return latestResetToken(account.email);
+  }
+
+  async function submitNewPassword(page: import("@playwright/test").Page, token: string, password = NEW_PASSWORD) {
+    await page.goto(`/restablecer?token=${encodeURIComponent(token)}`);
+    await page.getByLabel("Nueva contraseña").fill(password);
+    await page.getByLabel("Repite la contraseña").fill(password);
+    await page.getByRole("button", { name: "Guardar contraseña" }).click();
+  }
+
+  test("con un enlace válido cambia la contraseña y la anterior deja de servir", { tag: "@regression" }, async ({
+    account,
+    page,
+    signInPage,
+  }) => {
+    const token = await requestLink(page, account);
+    await submitNewPassword(page, token);
+    await expect(page.getByRole("status")).toContainText("Contraseña actualizada");
+
+    await page.getByRole("link", { name: "Ir a ingresar" }).click();
+    await signInPage.signIn(account.email, account.password);
+    await expect(signInPage.alert).toHaveText("El correo o la contraseña no son correctos.");
+    await signInPage.signIn(account.email, NEW_PASSWORD);
+    await expect(page).toHaveURL(/\/panel$/);
+  });
+
+  test("el mismo enlace no se puede usar dos veces", { tag: "@regression" }, async ({ account, page }) => {
+    const token = await requestLink(page, account);
+    await submitNewPassword(page, token);
+    await expect(page.getByRole("status")).toContainText("Contraseña actualizada");
+
+    await submitNewPassword(page, token, "Otra-clave-PT4-2026");
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("Pide uno nuevo");
+  });
+
+  test("un enlace vencido no cambia la contraseña", { tag: "@regression" }, async ({ account, page, signInPage }) => {
+    const token = await requestLink(page, account);
+    await expireResetToken(token);
+    await submitNewPassword(page, token);
+    await expect(page.getByRole("main").getByRole("alert")).toContainText("Pide uno nuevo");
+
+    // La contraseña original sigue vigente.
+    await signInPage.goto();
+    await signInPage.signIn(account.email, account.password);
+    await expect(page).toHaveURL(/\/panel$/);
   });
 });
