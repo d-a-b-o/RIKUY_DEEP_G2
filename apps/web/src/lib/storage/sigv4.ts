@@ -15,7 +15,7 @@ export type SigV4Credentials = {
 };
 
 export type PresignInput = {
-  method: "GET" | "PUT" | "HEAD";
+  method: "GET" | "PUT" | "HEAD" | "DELETE";
   /** URL del objeto sin query, p. ej. https://<cuenta>.r2.cloudflarestorage.com/bucket/clave.jpg */
   url: string;
   credentials: SigV4Credentials;

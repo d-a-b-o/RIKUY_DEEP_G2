@@ -9,3 +9,8 @@
 # Prueba de reutilización de token de recuperación: dato de entrada de /reset-password.
 # Contexto: contraseña ficticia para verificar INVALID_TOKEN, sin credencial externa.
 839187102256b7aea8383d3d750ffa057fe43fc0:apps/web/src/lib/auth/auth.test.ts:generic-api-key:236
+
+# Contraseñas ficticias enviadas al formulario de recuperación de cuentas E2E
+# creadas en la base de prueba. Incluye el intento de reutilizar un token consumido.
+85c64bdbe3609ce7f343947ef1dc02b2c20500fa:apps/web/e2e/auth.spec.ts:generic-api-key:78
+85c64bdbe3609ce7f343947ef1dc02b2c20500fa:apps/web/e2e/auth.spec.ts:generic-api-key:116
