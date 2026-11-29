@@ -1,4 +1,5 @@
 import path from "node:path";
+import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { Client } from "pg";
@@ -129,5 +130,135 @@ test.describe("Registro de la inspección manual (HU35)", () => {
     await registro.getByRole("button", { name: "Reintentar registro" }).click();
     await expect(registro).toHaveAttribute("data-state", "saved", { timeout: 20_000 });
     expect(await inspectionsOf(inspector.email)).toHaveLength(1);
+  });
+
+  test("HU39 valida muestras, conserva resultados parciales y recupera solo lo fallido", async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    await page.getByRole("button", { name: "Inspeccionar lote" }).click();
+    const summary = page.getByRole("status", { name: "Resumen del lote" });
+    await expect(summary).toContainText("Lote sin piezas");
+    const samples = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 400;
+      const context = canvas.getContext("2d")!;
+      context.fillStyle = "#202a31";
+      context.fillRect(0, 0, 400, 400);
+      context.fillStyle = "#bcc2c4";
+      context.beginPath();
+      context.arc(200, 200, 150, 0, Math.PI * 2);
+      context.fill();
+      const jpeg = canvas.toDataURL("image/jpeg").split(",")[1];
+      context.fillStyle = "#101315";
+      context.fillRect(130, 90, 80, 165);
+      const png = canvas.toDataURL("image/png").split(",")[1];
+      return { jpeg, png };
+    });
+    r2.failNextPuts = 1;
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: "pieza-a.jpg", mimeType: "image/jpeg", buffer: Buffer.from(samples.jpeg, "base64") },
+      { name: "pieza-b.png", mimeType: "image/png", buffer: Buffer.from(samples.png, "base64") },
+      { name: "invalido.txt", mimeType: "text/plain", buffer: Buffer.from("fixture") },
+      { name: "grande.png", mimeType: "image/png", buffer: Buffer.alloc(5 * 1024 * 1024 + 1) },
+    ]);
+    await expect(summary).toContainText("Registradas: 1", { timeout: 45_000 });
+    await expect(summary).toContainText("Fallidas: 3");
+    const pieces = page.getByRole("list", { name: "Piezas del lote" });
+    await expect(pieces).toContainText("No se pudo subir la foto");
+    await expect(pieces).toContainText("no es una imagen JPG o PNG");
+    await expect(pieces).toContainText("límite de 5 MB");
+    await expect(summary).toContainText("Resultado parcial");
+    await testInfo.attach("resultado-parcial", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+    await page.getByRole("button", { name: "Retirar archivos inválidos" }).click();
+    await page.getByRole("button", { name: "Reintentar piezas fallidas" }).click();
+    await expect(summary).toContainText("Registradas: 2", { timeout: 30_000 });
+    await expect(summary).toContainText("Fallidas: 0");
+    await expect(summary).toContainText("Recomendación:");
+    await expect(pieces.getByRole("link", { name: "Inspección registrada" })).toHaveCount(2);
+    expect(await inspectionsOf(inspector.email)).toHaveLength(2);
+    await testInfo.attach("veredictos-y-resumen", { body: await pieces.innerText() + "\n" + await summary.innerText(), contentType: "text/plain" });
+    await page.setViewportSize({ width: 360, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await testInfo.attach("lote-completado-360", { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+  });
+
+  test("HU39 detecta dos piezas sucesivas con la cámara continua", async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 400;
+      const context = canvas.getContext("2d")!;
+      window.addEventListener("rikuy-test-piece", (event) => {
+        context.fillStyle = (event as CustomEvent<string>).detail;
+        context.fillRect(0, 0, 400, 400);
+      });
+      context.fillStyle = "#000";
+      context.fillRect(0, 0, 400, 400);
+      const stream = canvas.captureStream(20);
+      navigator.mediaDevices.getUserMedia = async () => stream;
+    });
+    await page.getByRole("button", { name: "Inspeccionar lote" }).click();
+    await page.getByRole("button", { name: "Abrir cámara del lote" }).click();
+    await expect(page.getByText("Cámara lista para capturar.")).toBeVisible();
+    await page.getByRole("button", { name: "Iniciar captura continua" }).click();
+    const summary = page.getByRole("status", { name: "Resumen del lote" });
+    const display = (detail: string) => page.evaluate((color) =>
+      window.dispatchEvent(new CustomEvent("rikuy-test-piece", { detail: color })), detail);
+    await expect(summary).toContainText("Captura continua activa");
+    // El detector toma un fotograma vacío de referencia y requiere varios estables.
+    await page.waitForTimeout(600);
+    await display("#e9e9e9");
+    await expect(summary).toContainText("Registradas: 1", { timeout: 30_000 });
+    await display("#000");
+    await page.waitForTimeout(900);
+    await display("#aaa");
+    await expect(summary).toContainText("Registradas: 2", { timeout: 30_000 });
+    await page.getByRole("button", { name: "Detener captura continua" }).click();
+    await expect(summary).toContainText("Recomendación:");
+    expect((await inspectionsOf(inspector.email)).map((row) => row.source)).toEqual(["CAMERA", "CAMERA"]);
+  });
+
+  test("RIKDP-212 analiza 50 imágenes y muestra el resumen persistido", async ({ page }, testInfo) => {
+    test.setTimeout(360_000);
+    await page.getByRole("button", { name: "Inspeccionar lote" }).click();
+    const images = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 400;
+      const context = canvas.getContext("2d")!;
+      return Array.from({ length: 50 }, (_, index) => {
+        context.fillStyle = index % 2 ? "#c7c9c9" : "#a9adae";
+        context.fillRect(0, 0, 400, 400);
+        context.fillStyle = index % 2 ? "#363c3e" : "#adb3b4";
+        context.fillRect(index * 5, 120, 60, 80);
+        return canvas.toDataURL("image/jpeg").split(",")[1];
+      });
+    });
+    await page.locator('input[type="file"]').setInputFiles(images.map((image, index) =>
+      ({ name: `muestra-${index + 1}.jpg`, mimeType: "image/jpeg", buffer: Buffer.from(image, "base64") })));
+    const summary = page.getByRole("status", { name: "Resumen del lote" });
+    await expect(summary).toContainText("Registradas: 50", { timeout: 300_000 });
+    await expect(summary).toContainText("Fallidas: 0");
+    await expect(summary).toContainText("Recomendación:");
+    expect(await inspectionsOf(inspector.email)).toHaveLength(50);
+    await testInfo.attach("resumen-50-imagenes", { body: await summary.innerText(), contentType: "text/plain" });
+  });
+
+  test("HU39 registra el veredicto de una muestra OK y una defectuosa etiquetadas", async ({ page }, testInfo) => {
+    const samples = ["cast_ok_0_1082.jpeg", "cast_def_0_1015.jpeg"].map((file) => path.join(modelDir!, file));
+    test.skip(!samples.every(existsSync), "El fixture autorizado no contiene las dos muestras etiquetadas.");
+    test.setTimeout(120_000);
+    await page.getByRole("button", { name: "Inspeccionar lote" }).click();
+    const input = page.locator('input[type="file"]');
+    await expect(input).toBeEnabled();
+    await input.setInputFiles(samples);
+    const summary = page.getByRole("status", { name: "Resumen del lote" });
+    await expect(summary).toContainText("Registradas: 2", { timeout: 40_000 });
+    await expect(summary).toContainText("Fallidas: 0");
+    const pieces = page.getByRole("list", { name: "Piezas del lote" });
+    for (const file of samples) {
+      const row = pieces.getByRole("listitem").filter({ hasText: path.basename(file) });
+      await expect(row).toContainText(/(OK|Defectuosa) · Confianza/);
+    }
+    expect(await inspectionsOf(inspector.email)).toHaveLength(2);
+    await testInfo.attach("muestras-etiquetadas", { body: await pieces.innerText() + "\n" + await summary.innerText(), contentType: "text/plain" });
   });
 });

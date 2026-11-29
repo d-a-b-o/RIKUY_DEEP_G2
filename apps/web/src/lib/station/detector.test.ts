@@ -33,6 +33,22 @@ function run(script: string, change: (i: number) => number = () => 0) {
 }
 
 describe("detector de piezas (HU44-T02)", () => {
+  it("espera fotogramas estables después de una secuencia borrosa con movimiento", () => {
+    const detector = createDetector(config);
+    const background = new Uint8Array([0, 0, 0, 0]);
+    const blurred = new Uint8Array([110, 110, 110, 110]);
+    const sharp = new Uint8Array([0, 220, 220, 0]);
+    const frames = [background, blurred, sharp, blurred, sharp, sharp, sharp, sharp];
+    const events = frames.flatMap((frame, index) => {
+      const event = detector.step({
+        presence: frameDifference(frame, background),
+        motion: frameDifference(frame, frames[index - 1] ?? background),
+        at: index * 100,
+      });
+      return event ? [{ index, warnings: event.warnings }] : [];
+    });
+    expect(events).toEqual([{ index: 7, warnings: [] }]);
+  });
   it("inspecciona una pieza una sola vez: llega, se detiene 3 fotogramas y sale", () => {
     const { events, phase } = run("eeemmmqqqqqqqqmmmeee");
     expect(events).toEqual([{ frame: 8, warnings: [] }]);

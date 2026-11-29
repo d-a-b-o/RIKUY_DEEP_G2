@@ -74,6 +74,27 @@ describe("ciclo de la estación (HU44-T01, T03)", () => {
     expect(await queue.size()).toBe(7);
   });
 
+  it("conserva la pieza y su foto al agotar la cuota y reintenta solo el guardado", async () => {
+    const { engine, queue, classify, feed, pass } = setup(["DEFECTIVE"]);
+    const blocked = new DOMException("Cuota agotada", "QuotaExceededError");
+    const add = vi.spyOn(queue, "add").mockRejectedValueOnce(blocked).mockRejectedValueOnce(blocked);
+
+    await expect(pass()).rejects.toMatchObject({ cause: blocked });
+    expect(engine.hasPendingWrite).toBe(true);
+    expect(engine.counters.total).toBe(0);
+    expect(await feed(empty(), piece(), piece(), piece())).toEqual([]);
+    await expect(engine.retryPendingWrite()).rejects.toMatchObject({ cause: blocked });
+
+    const recovered = await engine.retryPendingWrite();
+    expect(recovered).toMatchObject({ pieceNumber: 42, verdict: "DEFECTIVE", photoKept: true });
+    expect(engine.hasPendingWrite).toBe(false);
+    expect(engine.counters.total).toBe(1);
+    expect(classify).toHaveBeenCalledTimes(1);
+    expect(add.mock.calls[0][0]).toBe(add.mock.calls[2][0]);
+    expect((await queue.peek(1))[0]).toMatchObject({ clientId: recovered?.clientId, photo: expect.any(Blob) });
+    expect(await engine.retryPendingWrite()).toBeNull();
+  });
+
   it("una pieza que no se detiene se inspecciona con aviso", async () => {
     const { feed } = setup(["OK"]);
     const moving = Array.from({ length: 25 }, (_, i) => piece(i % 2 === 0 ? 4 : -4));

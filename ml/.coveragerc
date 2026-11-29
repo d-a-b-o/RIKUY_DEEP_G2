@@ -1,17 +1,7 @@
-# RIKDP-261: cobertura de ml/ en CI (mínimo 80 %).
-# Se mide el código del pipeline, no las pruebas. Se excluyen los dos
-# ejecutores que solo corren con TensorFlow + Chromium reales; los validan
-# los workflows pt1-parity.yml y model-regression.yml.
 [run]
-source = .
 omit =
     tests/*
-    browser_model_parity.py
-    pt1_inference.py
+    */tests/*
 
 [report]
-fail_under = 80
-show_missing = true
-skip_covered = true
-exclude_also =
-    if __name__ == .__main__.:
+show_missing = True

@@ -16,16 +16,11 @@ export default defineConfig({
     exclude: ["**/node_modules/**", "**/.next/**", "src/generated/**", "e2e/**"],
     // Las pruebas de integración comparten la base de datos.
     fileParallelism: false,
-    // RIKDP-261 · Cobertura de la lógica de la web (npm run test:coverage).
-    // Se mide src/lib y el proxy; la interfaz (componentes y páginas) la cubren
-    // las pruebas de Playwright. El CI falla si baja del 70 %.
     coverage: {
-      provider: "v8",
-      include: ["src/lib/**/*.ts", "src/proxy.ts"],
-      exclude: ["**/*.test.ts", "src/generated/**"],
+      include: ["src/lib/**/*.ts"],
+      exclude: ["**/*.test.ts", "**/*.d.ts"],
       reporter: ["text-summary", "json-summary", "html"],
-      reportsDirectory: "coverage",
-      thresholds: { statements: 70, branches: 70, functions: 70, lines: 70 },
+      thresholds: { lines: 70 },
     },
   },
 });

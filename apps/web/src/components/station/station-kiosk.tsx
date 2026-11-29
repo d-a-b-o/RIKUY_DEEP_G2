@@ -21,7 +21,7 @@ import {
   toGrayscale,
   type Phase,
 } from "@/lib/station/detector";
-import { measureNoise, StationEngine, type InspectedPiece } from "@/lib/station/engine";
+import { measureNoise, StationEngine, StationQueueWriteError, type InspectedPiece } from "@/lib/station/engine";
 import {
   createIndexedDbQueue,
   createMemoryQueue,
@@ -105,6 +105,8 @@ export function StationKiosk({ initial, manifestUrl }: { initial: StationContext
   const [alarm, setAlarm] = useState<InspectedPiece | null>(null);
   const [rate, setRate] = useState(0);
   const [queueInfo, setQueueInfo] = useState({ pending: 0, rejected: 0, offline: false });
+  const [queueBlocked, setQueueBlocked] = useState(false);
+  const [retryingWrite, setRetryingWrite] = useState(false);
   const [tensors, setTensors] = useState<number | null>(null);
   const [suggested, setSuggested] = useState<{ presenceThreshold: number; motionThreshold: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -196,6 +198,7 @@ export function StationKiosk({ initial, manifestUrl }: { initial: StationContext
   // ─── Motor ──────────────────────────────────────────────────────────────────
 
   const buildEngine = useCallback(async () => {
+    if (engineRef.current?.hasPendingWrite) return;
     const ctx = contextRef.current;
     const queue = queueRef.current;
     if (!model || !queue || !ctx.batch || !backgroundRef.current) {
@@ -203,6 +206,7 @@ export function StationKiosk({ initial, manifestUrl }: { initial: StationContext
       return;
     }
     const queued = await queue.maxPieceNumber(ctx.batch.id);
+    if (engineRef.current?.hasPendingWrite) return;
     const canvas = (modelCanvasRef.current ??= document.createElement("canvas"));
     engineRef.current = new StationEngine({
       config: configRef.current,
@@ -242,8 +246,44 @@ export function StationKiosk({ initial, manifestUrl }: { initial: StationContext
 
   const canInspect = Boolean(context.batch && context.shift);
 
+  const showPiece = useCallback((engine: StationEngine, piece: InspectedPiece) => {
+    setLast(piece);
+    setCounters((c) => ({
+      total: c.total + 1,
+      ok: c.ok + (piece.verdict === "OK" ? 1 : 0),
+      defective: c.defective + (piece.verdict === "DEFECTIVE" ? 1 : 0),
+    }));
+    setRate(piecesPerMinute(engine.recent, performance.now()));
+    if (piece.verdict === "DEFECTIVE") setAlarm(piece);
+    if (model) setTensors(model.tensorCount());
+  }, [model]);
+
+  async function retryQueueWrite() {
+    const engine = engineRef.current;
+    if (!engine || retryingWrite) return;
+    setRetryingWrite(true);
+    try {
+      const piece = await engine.retryPendingWrite();
+      if (!piece) return;
+      showPiece(engine, piece);
+      if (contextRef.current.batch?.id !== engine.batchId) await buildEngine();
+      setQueueBlocked(false);
+    } catch {
+      setQueueBlocked(true);
+    } finally {
+      setRetryingWrite(false);
+    }
+  }
+
   useEffect(() => {
-    if (status.name !== "running") return;
+    if (!queueBlocked) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [queueBlocked]);
+
+  useEffect(() => {
+    if (status.name !== "running" || queueBlocked) return;
     let stopped = false;
     let missing = 0;
     const timer = window.setInterval(() => {
@@ -261,18 +301,14 @@ export function StationKiosk({ initial, manifestUrl }: { initial: StationContext
           if (stopped) return;
           setPhase(engine.phase);
           if (!piece) return;
-          setLast(piece);
-          setCounters((c) => ({
-            total: c.total + 1,
-            ok: c.ok + (piece.verdict === "OK" ? 1 : 0),
-            defective: c.defective + (piece.verdict === "DEFECTIVE" ? 1 : 0),
-          }));
-          setRate(piecesPerMinute(engine.recent, performance.now()));
-          if (piece.verdict === "DEFECTIVE") setAlarm(piece);
-          if (model) setTensors(model.tensorCount());
+          showPiece(engine, piece);
         })
         .catch((error: unknown) => {
           if (stopped) return;
+          if (error instanceof StationQueueWriteError) {
+            setQueueBlocked(true);
+            return;
+          }
           console.error("[estacion] fallo de inferencia", error);
           // Contexto WebGL perdido u otro fallo del modelo: se recarga sola.
           setStatus({ name: "problem", kind: "model", message: "Se perdió la aceleración gráfica del modelo. La estación se reiniciará sola." });
@@ -283,11 +319,11 @@ export function StationKiosk({ initial, manifestUrl }: { initial: StationContext
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [status.name, grabFrame, model]);
+  }, [status.name, grabFrame, queueBlocked, showPiece]);
 
   // Recuperación de la cámara.
   useEffect(() => {
-    if (status.name !== "problem" || status.kind !== "camera") return;
+    if (status.name !== "problem" || status.kind !== "camera" || queueBlocked) return;
     let attempt = 0;
     let cancelled = false;
     const retry = async () => {
@@ -309,7 +345,7 @@ export function StationKiosk({ initial, manifestUrl }: { initial: StationContext
     return () => {
       cancelled = true;
     };
-  }, [status, startCamera]);
+  }, [status, startCamera, queueBlocked]);
 
   // ─── Envío en segundo plano ─────────────────────────────────────────────────
 
@@ -546,6 +582,14 @@ export function StationKiosk({ initial, manifestUrl }: { initial: StationContext
           Hay {queueInfo.pending} inspecciones sin enviar. Revisa la conexión a internet del equipo.
         </p>
       ) : null}
+      {queueBlocked ? (
+        <div className="rounded-lg border border-warning/40 bg-warning/5 px-4 py-3 text-sm">
+          <p role="alert">La cola local no pudo guardar la última pieza. La inspección está en pausa y la captura queda en memoria. Restablece la conexión o libera espacio y vuelve a intentar sin recargar.</p>
+          <button type="button" className="ui-button ui-button-secondary mt-2" disabled={retryingWrite} onClick={() => void retryQueueWrite()}>
+            Reintentar guardar la pieza
+          </button>
+        </div>
+      ) : null}
       {tooFast ? (
         <p role="alert" className="rounded-lg border border-warning/40 bg-warning/5 px-4 py-3 text-sm">
           La línea va más rápido ({rate} piezas/min) de lo que la estación puede inspeccionar.
@@ -628,7 +672,7 @@ export function StationKiosk({ initial, manifestUrl }: { initial: StationContext
               </div>
             </div>
           ) : null}
-          {status.name === "running" ? (
+          {status.name === "running" && !queueBlocked ? (
             <button type="button" className="ui-button ui-button-secondary self-start" onClick={() => void calibrate()}>
               Recalibrar con la cinta vacía
             </button>
