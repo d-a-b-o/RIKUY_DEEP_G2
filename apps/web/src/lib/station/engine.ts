@@ -40,6 +40,12 @@ export type InspectedPiece = {
 
 export type Counters = { total: number; ok: number; defective: number };
 
+export class StationQueueWriteError extends Error {
+  constructor(cause: unknown) {
+    super("No se pudo guardar la pieza en la cola local.", { cause });
+  }
+}
+
 export type EngineDeps = {
   config: StationConfig;
   context: StationContext;
@@ -59,6 +65,7 @@ export class StationEngine {
   private inspectedFrame: Uint8Array | null = null;
   private okSinceLastPhoto = 0;
   private busy = false;
+  private pendingWrite: { item: PendingInspection; piece: InspectedPiece } | null = null;
   private pieceNumber: number;
   readonly counters: Counters = { total: 0, ok: 0, defective: 0 };
   /** Instantes de las últimas inspecciones, para el ritmo de la línea. */
@@ -77,12 +84,21 @@ export class StationEngine {
     return this.busy;
   }
 
+  get hasPendingWrite(): boolean {
+    return this.pendingWrite !== null;
+  }
+
+  get batchId(): string {
+    return this.deps.context.batchId;
+  }
+
   /**
    * Procesa un fotograma. Si corresponde inspeccionar, ejecuta el modelo una
    * vez y devuelve la pieza registrada. Mientras una inferencia está en curso,
    * los fotogramas solo actualizan la detección.
    */
   async processFrame(gray: Uint8Array, at: number): Promise<InspectedPiece | null> {
+    if (this.pendingWrite) return null;
     const presence = frameDifference(gray, this.deps.background);
     const motion = this.previous ? frameDifference(gray, this.previous) : 1;
     const change = this.inspectedFrame ? frameDifference(gray, this.inspectedFrame) : undefined;
@@ -98,6 +114,33 @@ export class StationEngine {
     } finally {
       this.busy = false;
     }
+  }
+
+  async retryPendingWrite(): Promise<InspectedPiece | null> {
+    if (!this.pendingWrite || this.busy) return null;
+    this.busy = true;
+    try {
+      return await this.persistPending();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async persistPending(): Promise<InspectedPiece> {
+    const pending = this.pendingWrite!;
+    try {
+      await this.deps.queue.add(pending.item);
+    } catch (error) {
+      throw new StationQueueWriteError(error);
+    }
+    this.pendingWrite = null;
+    this.counters.total += 1;
+    if (pending.piece.verdict === "DEFECTIVE") this.counters.defective += 1;
+    else this.counters.ok += 1;
+    const { at } = pending.piece;
+    this.recent.push(at);
+    while (this.recent.length > 0 && at - this.recent[0] > 60_000) this.recent.shift();
+    return pending.piece;
   }
 
   private async inspect(warnings: string[], at: number): Promise<InspectedPiece> {
@@ -130,15 +173,7 @@ export class StationEngine {
       attempts: 0,
       queuedAt: Date.now(),
     };
-    await this.deps.queue.add(item);
-
-    this.counters.total += 1;
-    if (defective) this.counters.defective += 1;
-    else this.counters.ok += 1;
-    this.recent.push(at);
-    while (this.recent.length > 0 && at - this.recent[0] > 60_000) this.recent.shift();
-
-    return {
+    const piece = {
       clientId: item.clientId,
       pieceNumber: item.pieceNumber,
       verdict: result.verdict,
@@ -148,6 +183,8 @@ export class StationEngine {
       photoKept,
       at,
     };
+    this.pendingWrite = { item, piece };
+    return this.persistPending();
   }
 }
 
