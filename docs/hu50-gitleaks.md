@@ -60,6 +60,13 @@ en los hallazgos obtenidos; la clasificación de datos de prueba debe revisarse.
 
 ## Reproducir localmente
 
+El escaneo histórico de 164 commits encontró dos alertas nuevas en
+`85c64bdbe3609ce7f343947ef1dc02b2c20500fa`. Las líneas 78 y 116 de
+`apps/web/e2e/auth.spec.ts` contienen contraseñas ficticias que se envían al
+formulario de recuperación con cuentas creadas por la prueba. No son tokens
+de servicio ni credenciales de cuentas existentes. Las excepciones identifican
+solo esas dos huellas. Con ellas, el mismo escaneo devolvió cero alertas.
+
 Instalar la CLI oficial **8.30.1**, verificar su checksum y ejecutar desde la raíz:
 
 ```sh
