@@ -26,7 +26,7 @@ async function sql<T>(run: (client: Client) => Promise<T>): Promise<T> {
   }
 }
 
-test.describe("Estación automática con cámara (HU44)", { tag: "@ui" }, () => {
+test.describe("Estación automática con cámara (HU44)", { tag: ["@ui", "@regression"] }, () => {
   test.skip(!hasDatabase() || !modelDir || !manifestUrl, "Necesita PostgreSQL y una copia de prueba del modelo real.");
 
   let admin: TestAccount;

@@ -3,6 +3,7 @@ import path from "node:path";
 import { expect, test } from "./fixtures";
 import { hasDatabase } from "./support/accounts";
 import { serveModelFixture } from "./support/model";
+import { fakeCameraArgs } from "./support/fake-camera";
 
 /**
  * PT4 · RIKDP-196 — De la captura al veredicto en pantalla en menos de 2 s.
@@ -20,12 +21,12 @@ const LIMIT_MS = 2000;
 
 test.use({
   launchOptions: {
-    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+    args: fakeCameraArgs(),
     ...(process.env.PLAYWRIGHT_CHROMIUM_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH } : {}),
   },
 });
 
-test.describe("Captura → veredicto (RIKDP-196)", { tag: "@ui" }, () => {
+test.describe("Captura → veredicto (RIKDP-196)", { tag: ["@ui", "@regression"] }, () => {
   test.skip(!hasDatabase() || !modelDir || !manifestUrl, "Necesita PostgreSQL y una copia de prueba del modelo real.");
 
   test("p95 del tiempo de captura a veredicto por debajo de 2 s", async ({ page, signInPage, account }, testInfo) => {

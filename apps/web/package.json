@@ -13,6 +13,7 @@
     "test:e2e": "playwright test",
     "test:camera": "playwright test --config playwright.camera.config.ts",
     "test:smoke": "playwright test --grep @smoke",
+    "test:pt4": "playwright test --config playwright.pt4.config.ts",
     "postinstall": "prisma generate && node scripts/copy-tfjs-wasm.mjs",
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",

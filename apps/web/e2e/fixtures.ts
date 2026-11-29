@@ -10,12 +10,16 @@ type Fixtures = {
   account: TestAccount;
 };
 
+export function isolatedClientHeaders() {
+  const octet = () => Math.floor(Math.random() * 250) + 1;
+  return { "x-forwarded-for": `10.${octet()}.${octet()}.${octet()}` };
+}
+
 /** Test con los Page Objects y los datos del proyecto como fixtures. */
 export const test = base.extend<Fixtures>({
   page: async ({ page }, provide) => {
     // Cada prueba entra desde una IP distinta para no compartir el rate limit de /api/auth.
-    const octet = () => Math.floor(Math.random() * 250) + 1;
-    await page.setExtraHTTPHeaders({ "x-forwarded-for": `10.${octet()}.${octet()}.${octet()}` });
+    await page.setExtraHTTPHeaders(isolatedClientHeaders());
     await provide(page);
   },
   landingPage: async ({ page }, provide) => {

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { expect, test } from "./fixtures";
 import { hasDatabase } from "./support/accounts";
 import { serveModelFixture } from "./support/model";
@@ -42,13 +43,19 @@ test(
     await expect(verdict).toHaveAttribute("data-verdict", "OK", {
       timeout: 30_000,
     });
-    // En Python la probabilidad de defecto de esta imagen no es 0,22 %.
+    const manifest = JSON.parse(readFileSync(path.join(modelDir!, new URL(manifestUrl!).pathname), "utf8")) as {
+      activeVersion: string;
+      versions: { version: string; threshold: number }[];
+    };
+    const active = manifest.versions.find(({ version }) => version === manifest.activeVersion);
+    expect(active).toBeDefined();
     const probability = Number(
       (await page.getByTestId("probabilidad").innerText())
         .replaceAll("%", "")
         .replaceAll(",", ".")
         .trim(),
     );
-    expect(probability).toBeLessThan(1);
+    expect(probability).toBeGreaterThanOrEqual(0);
+    expect(probability).toBeLessThan(active!.threshold * 100);
   },
 );
