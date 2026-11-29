@@ -8,7 +8,10 @@ import {
   loadInspectionModel,
   modelLoadFailure,
 } from "@/lib/model/loader";
-import { type PixelSource, drawModelInput } from "@/lib/model/preprocess";
+import { type PixelSource, centerSquareCrop, drawModelInput } from "@/lib/model/preprocess";
+import { decodeInspectionFile, INSPECTION_IMAGE_TYPES, InspectionFileError, type BatchInput } from "@/lib/inspections/manual-batch";
+import { DEFAULT_STATION_CONFIG } from "@/lib/station/config";
+import { createDetector, DETECTION_INTERVAL_MS, DETECTION_SIZE, frameDifference, toGrayscale } from "@/lib/station/detector";
 import { Icon } from "@/components/ui/icon";
 import { requestImageUpload, saveInspection } from "@/app/panel/inspeccion/actions";
 import {
@@ -19,6 +22,7 @@ import {
 } from "@/lib/inspections/manual-save";
 import type { RecordInspectionInput } from "@/lib/inspections/schema";
 import { SaveStatus, TargetPicker, useInspectionTarget, type SaveState } from "./record-panel";
+import { BatchPanel } from "./batch-panel";
 
 type ModelState =
   | { status: "idle" }
@@ -27,7 +31,7 @@ type ModelState =
   | { status: "ready"; model: InspectionModel }
   | { status: "error"; message: string; retryable: boolean };
 
-type Mode = "upload" | "camera";
+type Mode = "upload" | "camera" | "batch";
 
 type Result = Prediction & { label: string };
 
@@ -60,6 +64,17 @@ const toJpeg = (canvas: HTMLCanvasElement) =>
 const percent = (value: number) =>
   `${(value * 100).toLocaleString("es-PE", { maximumFractionDigits: 1 })} %`;
 
+function manualCapture(model: InspectionModel, prediction: Prediction, photo: Blob, clientId: string,
+  source: PendingManualInspection["source"], capturedAt: string): PendingManualInspection {
+  const { backend, version, threshold } = model.info;
+  return {
+    clientId, photo, source, modelVersion: version, predictedVerdict: prediction.verdict,
+    confidence: prediction.confidence, thresholdApplied: threshold, inferenceMs: prediction.inferenceMs,
+    ...(backend === "webgl" ? { backend: "WEBGL" } : backend === "wasm" ? { backend: "WASM" } : {}),
+    capturedAt,
+  };
+}
+
 export function Inspector({ manifestUrl }: { manifestUrl: string }) {
   const [modelState, setModelState] = useState<ModelState>({
     status: "idle",
@@ -70,6 +85,7 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
   const [mode, setMode] = useState<Mode>("upload");
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
+  const [batchActive, setBatchActive] = useState(false);
   const [inputError, setInputError] = useState<string | null>(null);
   const modelRef = useRef<InspectionModel | null>(null);
   const previewRef = useRef<HTMLCanvasElement>(null);
@@ -182,19 +198,8 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
       return;
     }
     try {
-      const { backend } = model.info;
-      pendingRef.current = {
-        clientId: crypto.randomUUID(),
-        photo: await toJpeg(canvas),
-        source: mode === "camera" ? "CAMERA" : "UPLOAD",
-        modelVersion: model.info.version,
-        predictedVerdict: prediction.verdict,
-        confidence: prediction.confidence,
-        thresholdApplied: model.info.threshold,
-        inferenceMs: prediction.inferenceMs,
-        ...(backend === "webgl" ? { backend: "WEBGL" as const } : backend === "wasm" ? { backend: "WASM" as const } : {}),
-        capturedAt,
-      };
+      pendingRef.current = manualCapture(model, prediction, await toJpeg(canvas), crypto.randomUUID(),
+        mode === "camera" ? "CAMERA" : "UPLOAD", capturedAt);
     } catch {
       setSaveState({ status: "error", message: "No se pudo preparar la foto de la captura.", retryable: false });
       setBusy(false);
@@ -205,6 +210,31 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
   }, [mode, register, target.batchId, target.shiftId]);
 
   const ready = modelState.status === "ready";
+
+  async function prepareBatchCapture(input: BatchInput, id: string) {
+    const model = modelRef.current;
+    if (!model) throw new Error("Modelo no disponible");
+    const capturedAt = input.kind === "camera" ? input.capturedAt : new Date().toISOString();
+    const bitmap = input.kind === "file" ? await decodeInspectionFile(input.file) : await createImageBitmap(input.photo);
+    try {
+      const canvas = document.createElement("canvas");
+      drawModelInput(bitmap, canvas, model.info.input);
+      const prediction = await model.predict(canvas);
+      return manualCapture(model, prediction, input.kind === "camera" ? input.photo : await toJpeg(canvas),
+        id, input.kind === "camera" ? "CAMERA" : "UPLOAD", capturedAt);
+    } finally {
+      bitmap.close();
+    }
+  }
+
+  async function captureBatchFrame(video: HTMLVideoElement) {
+    const model = modelRef.current;
+    if (!model) throw new Error("Modelo no disponible");
+    const capturedAt = new Date().toISOString();
+    const canvas = document.createElement("canvas");
+    drawModelInput(video, canvas, model.info.input);
+    return { kind: "camera" as const, photo: await toJpeg(canvas), capturedAt };
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -234,7 +264,7 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
               state={target.state}
               batchId={target.batchId}
               shiftId={target.shiftId}
-              disabled={saving}
+              disabled={saving || batchActive}
               onBatch={(id) => {
                 target.chooseBatch(id);
                 if (saveState.status === "waiting") void register({ batchId: id, shiftId: target.shiftId });
@@ -244,7 +274,18 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
             />
           </div>
           <div className="mt-5">
-            {mode === "upload" ? (
+            {mode === "batch" ? (
+              <BatchPanel
+                target={ready && target.state.status === "ready" && target.batchId
+                  ? { batchId: target.batchId, shiftId: target.shiftId || undefined } : null}
+                prepare={prepareBatchCapture}
+                capture={captureBatchFrame}
+                saveDeps={saveDeps}
+                onSessionChange={setBatchActive}
+                Camera={CameraInput}
+                onCameraError={reportInputError}
+              />
+            ) : mode === "upload" ? (
               <UploadInput
                 disabled={!ready || busy || saving}
                 onImage={inspect}
@@ -270,8 +311,8 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
 
         <section aria-labelledby="resultado" className="ui-card p-5 sm:p-6">
           <p className="mb-1 text-xs font-semibold uppercase tracking-[0.15em] text-primary">Análisis local</p>
-          <h2 id="resultado" className="text-xl font-semibold">Resultado</h2>
-          <div className="mt-5 flex flex-col gap-6">
+          <h2 id="resultado" className="text-xl font-semibold">{mode === "batch" ? "Modo de inspección" : "Resultado"}</h2>
+          <div hidden={mode === "batch"} className={mode === "batch" ? "hidden" : "mt-5 flex flex-col gap-6"}>
             <div aria-live="polite" aria-busy={busy}>
               {busy ? (
                 <p
@@ -309,11 +350,12 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
           </div>
           <div className="mt-6 border-t border-border pt-5">
             <p className="mb-3 text-sm font-medium">Origen de la imagen</p>
-            <div role="group" aria-label="Origen de la imagen" className="grid grid-cols-2 gap-2">
-              {(["camera", "upload"] as const).map((value) => (
+            <div role="group" aria-label="Origen de la imagen" className="grid gap-2 sm:grid-cols-3 xl:grid-cols-1">
+              {(["camera", "upload", "batch"] as const).map((value) => (
                 <button
                   key={value}
                   type="button"
+                  disabled={busy || saving || (batchActive && value !== mode)}
                   aria-pressed={mode === value}
                   onClick={() => {
                     setInputError(null);
@@ -322,7 +364,7 @@ export function Inspector({ manifestUrl }: { manifestUrl: string }) {
                   className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-muted-foreground aria-pressed:border-primary aria-pressed:bg-primary/15 aria-pressed:text-primary"
                 >
                   <Icon name={value === "upload" ? "upload" : "camera"} className="h-4 w-4" />
-                  {value === "upload" ? "Subir imagen" : "Cámara"}
+                  {value === "batch" ? "Inspeccionar lote" : value === "upload" ? "Subir imagen" : "Cámara"}
                 </button>
               ))}
             </div>
@@ -503,22 +545,25 @@ function UploadInput({
   disabled,
   onImage,
   onError,
-}: InputProps & { onImage: (source: PixelSource, label: string) => void }) {
+}: InputProps & { onImage: (source: PixelSource, label: string) => Promise<void> }) {
   const [dragging, setDragging] = useState(false);
+  const decoding = useRef(false);
 
   async function handle(file: File | undefined) {
-    if (!file) return;
-    if (!file.type.startsWith("image/")) {
-      onError("El archivo no es una imagen. Usa JPG, PNG o WebP.");
-      return;
-    }
+    if (!file || disabled || decoding.current) return;
+    decoding.current = true;
     try {
-      const bitmap = await createImageBitmap(file, {
-        imageOrientation: "from-image",
-      });
-      onImage(bitmap, file.name);
-    } catch {
-      onError("No se pudo leer la imagen. Prueba con otro archivo.");
+      const bitmap = await decodeInspectionFile(file);
+      try {
+        await onImage(bitmap, file.name);
+      } finally {
+        bitmap.close();
+      }
+    } catch (error) {
+      onError(error instanceof InspectionFileError
+        ? error.message : "No se pudo leer la imagen. Prueba con otro archivo.");
+    } finally {
+      decoding.current = false;
     }
   }
 
@@ -547,11 +592,11 @@ function UploadInput({
         Arrastra una foto de la pieza o haz clic para elegirla
       </span>
       <span className="text-sm text-muted-foreground">
-        JPG, PNG o WebP. Si no es cuadrada, se usa el centro.
+        JPG o PNG de hasta 5 MB. Si no es cuadrada, se usa el centro.
       </span>
       <input
         type="file"
-        accept="image/*"
+        accept={INSPECTION_IMAGE_TYPES}
         disabled={disabled}
         className="sr-only"
         onChange={(event) => {
@@ -567,7 +612,11 @@ function CameraInput({
   disabled,
   onFrame,
   onError,
-}: InputProps & { onFrame: (source: PixelSource, label: string) => void }) {
+  batch,
+}: InputProps & {
+  onFrame?: (source: PixelSource, label: string) => void;
+  batch?: { continuous: boolean; onCapture(video: HTMLVideoElement): Promise<void> };
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [live, setLive] = useState(false);
   const [active, setActive] = useState(true);
@@ -575,6 +624,48 @@ function CameraInput({
   const [cameraStatus, setCameraStatus] = useState(
     "Esperando permiso y el primer fotograma de la cámara…",
   );
+  const continuous = batch?.continuous ?? false;
+  const onCapture = batch?.onCapture;
+  const captureHandler = useRef(onCapture);
+  const captureBlocked = useRef(disabled);
+  useEffect(() => {
+    captureHandler.current = onCapture;
+    captureBlocked.current = disabled;
+  }, [onCapture, disabled]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!continuous || !live || !video) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = DETECTION_SIZE;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) {
+      onError("No se pudo iniciar el detector de piezas.");
+      return;
+    }
+    const detector = createDetector(DEFAULT_STATION_CONFIG);
+    let background: Uint8Array | undefined;
+    let previous: Uint8Array | undefined;
+    let inFlight = false;
+    const timer = window.setInterval(() => {
+      if (inFlight || captureBlocked.current || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+      const { sx, sy, size } = centerSquareCrop(video.videoWidth, video.videoHeight);
+      context.drawImage(video, sx, sy, size, size, 0, 0, DETECTION_SIZE, DETECTION_SIZE);
+      const frame = toGrayscale(context.getImageData(0, 0, DETECTION_SIZE, DETECTION_SIZE).data);
+      background ??= frame;
+      const event = detector.step({
+        presence: frameDifference(frame, background),
+        motion: previous ? frameDifference(frame, previous) : 0,
+        at: performance.now(),
+      });
+      previous = frame;
+      if (event && captureHandler.current) {
+        inFlight = true;
+        void captureHandler.current(video).finally(() => { inFlight = false; });
+      }
+    }, DETECTION_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [continuous, live, onError]);
 
   useEffect(() => {
     if (!active) return;
@@ -681,7 +772,7 @@ function CameraInput({
       <p role="status" className="text-sm text-muted-foreground">
         {cameraStatus}
       </p>
-      <button
+      {!batch && <button
         type="button"
         disabled={disabled || !live}
         onClick={() => {
@@ -694,7 +785,7 @@ function CameraInput({
             onError("La cámara no tiene un fotograma disponible. Comprueba la conexión y vuelve a intentarlo.");
             return;
           }
-          onFrame(
+          onFrame?.(
             video,
             `Cámara · ${new Date().toLocaleTimeString("es-PE")}`,
           );
@@ -702,7 +793,7 @@ function CameraInput({
         className="ui-button"
       >
         Inspeccionar
-      </button>
+      </button>}
       <div className="flex flex-wrap gap-3">
         <button
           type="button"

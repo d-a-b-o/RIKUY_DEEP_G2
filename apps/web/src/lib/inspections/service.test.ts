@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { processBatchItem, summarizeBatch, type BatchItem } from "./manual-batch";
+import type { SaveDeps } from "./manual-save";
+import { recordInspectionSchema } from "./schema";
 
 /**
  * Integración de HU24 (RIKDP-35) contra Postgres: registro inmutable con su
@@ -10,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 describe.skipIf(!process.env.DATABASE_URL)("trazabilidad de inspecciones (HU24)", async () => {
   const { getDb } = await import("@/lib/db");
   const { buildImageKey } = await import("@/lib/storage/r2");
-  const { correctVerdict, getInspectionTrace, getManualInspectionContext, InspectionError, loadActor, recordInspection } =
+  const { correctVerdict, getInspectionTrace, getManualBatchTotals, getManualInspectionContext, InspectionError, loadActor, recordInspection } =
     await import("./service");
   type Actor = import("./service").Actor;
 
@@ -145,6 +148,44 @@ describe.skipIf(!process.env.DATABASE_URL)("trazabilidad de inspecciones (HU24)"
   });
 
   describe("registro (criterio 1)", () => {
+    it("RIKDP-212: registra 50 resultados, conserva el resumen y deduplica el reintento", async () => {
+      const saveDeps: SaveDeps = {
+        requestUpload: async () => {
+          const key = buildImageKey(ctx.company);
+          return { ok: true, data: { key, uploadUrl: key, headers: {} } };
+        },
+        put: async (key) => { uploaded.add(key); return 200; },
+        save: async (input) => ({
+          ok: true, data: await recordInspection(deps, ctx.inspector, recordInspectionSchema.parse(input)),
+        }),
+      };
+      const target = { batchId: ctx.batch, shiftId: ctx.morning };
+      const items: BatchItem[] = [];
+      const capture = { kind: "camera", photo: new Blob(["fixture"], { type: "image/jpeg" }), capturedAt: new Date().toISOString() } as const;
+      for (let index = 0; index < 50; index++) {
+        const id = randomUUID();
+        const prepared = {
+          clientId: id, photo: capture.photo, capturedAt: capture.capturedAt, source: "CAMERA" as const,
+          modelVersion, predictedVerdict: index < 5 ? "DEFECTIVE" as const : "OK" as const,
+          confidence: 0.9, thresholdApplied: 0.2437, inferenceMs: 40,
+        };
+        const pending = { id, label: String(index + 1), status: "queued", input: capture } as const;
+        const saved = await processBatchItem(pending, target, async () => prepared, saveDeps);
+        expect(saved.status).toBe("saved");
+        if (index === 0) {
+          expect(await processBatchItem(pending, target, async () => prepared, saveDeps)).toEqual(saved);
+        }
+        items.push(saved);
+      }
+      const ids = items.flatMap((item) => item.status === "saved" ? [item.inspectionId] : []);
+      expect(await db.inspection.count({ where: { id: { in: ids }, batchId: ctx.batch } })).toBe(50);
+      expect(summarizeBatch(items, 0.05)).toMatchObject({
+        registered: 50, ok: 45, defective: 5, defectRate: 0.1, recommendation: "REJECT", failed: 0,
+      });
+      expect(await getManualBatchTotals(db, ctx.inspector, ctx.batch)).toEqual({ ok: 45, defective: 5, threshold: 0.05 });
+      await expectCode(getManualBatchTotals(db, ctx.outsider, ctx.batch), "NOT_FOUND");
+    }, 20_000);
+
     it("guarda todos los campos de trazabilidad y el evento CREATED", async () => {
       const imageKey = upload();
       const { id, duplicate } = await recordInspection(deps, ctx.inspector, manual({

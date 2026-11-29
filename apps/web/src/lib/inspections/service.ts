@@ -374,3 +374,21 @@ export async function getManualInspectionContext(
     activeShiftId: findActiveShift(shifts, now, company.timezone)?.id ?? null,
   };
 }
+
+export async function getManualBatchTotals(db: PrismaClient, actor: Actor, batchId: string) {
+  const companyId = requireCompany(actor);
+  if (!canRecord(actor.role, "CAMERA")) throw new InspectionError("FORBIDDEN", "Tu rol no puede registrar inspecciones");
+  const batch = await db.batch.findFirst({
+    where: { id: batchId, companyId },
+    select: { company: { select: { batchRejectThreshold: true } } },
+  });
+  if (!batch) throw new InspectionError("NOT_FOUND", "El lote no está disponible");
+  const counts = await db.inspection.groupBy({
+    by: ["currentVerdict"], where: { companyId, batchId }, _count: { _all: true },
+  });
+  return {
+    ok: counts.find((row) => row.currentVerdict === "OK")?._count._all ?? 0,
+    defective: counts.find((row) => row.currentVerdict === "DEFECTIVE")?._count._all ?? 0,
+    threshold: Number(batch.company.batchRejectThreshold),
+  };
+}

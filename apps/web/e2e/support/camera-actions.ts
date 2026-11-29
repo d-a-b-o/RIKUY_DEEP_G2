@@ -9,6 +9,10 @@ export async function loadInspectionContext() {
   return { ok: true as const, data: { batches: [], shifts: [], activeShiftId: null } };
 }
 
+export async function loadBatchTotals() {
+  return unavailable;
+}
+
 export async function requestImageUpload() {
   return unavailable;
 }
