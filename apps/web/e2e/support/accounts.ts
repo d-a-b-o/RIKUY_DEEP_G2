@@ -128,3 +128,30 @@ export async function deleteCompanyByName(name: string): Promise<void> {
     await client.query(`DELETE FROM company WHERE name = $1`, [name]);
   });
 }
+
+/**
+ * Token del último enlace de recuperación pedido por la cuenta (HU19). Better
+ * Auth lo guarda en `verification` como `reset-password:<token>`; la prueba lo
+ * lee de ahí en lugar de abrir el correo.
+ */
+export async function latestResetToken(email: string): Promise<string> {
+  return withClient(async (client) => {
+    const { rows } = await client.query<{ identifier: string }>(
+      `SELECT v.identifier FROM verification v JOIN "user" u ON u.id = v.value
+        WHERE u.email = $1 AND v.identifier LIKE 'reset-password:%'
+        ORDER BY v.created_at DESC LIMIT 1`,
+      [email],
+    );
+    if (!rows[0]) throw new Error(`No hay enlace de recuperación para ${email}`);
+    return rows[0].identifier.slice("reset-password:".length);
+  });
+}
+
+/** Vence un enlace de recuperación (como si hubieran pasado sus 30 minutos). */
+export async function expireResetToken(token: string): Promise<void> {
+  await withClient(async (client) => {
+    await client.query(`UPDATE verification SET expires_at = now() - interval '1 minute' WHERE identifier = $1`, [
+      `reset-password:${token}`,
+    ]);
+  });
+}
