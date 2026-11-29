@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       pt3_real:
-        description: Verificar PT3 contra Neon dev y R2 de pruebas
+        description: Verificar la trazabilidad con R2 de pruebas
         type: boolean
         default: false
 
@@ -21,7 +21,7 @@ permissions:
 jobs:
   pt3-services:
     if: github.event_name == 'workflow_dispatch' && inputs.pt3_real
-    name: PT3 · Neon dev y Cloudflare R2
+    name: PT3 · Trazabilidad con Cloudflare R2
     permissions:
       contents: read
     environment: pt3
@@ -40,14 +40,14 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
-      - name: Verificar rollback y trazabilidad
+      - name: Verificar trazabilidad
         env:
-          PT3_NEON_DATABASE_URL: ${{ secrets.PT3_NEON_DATABASE_URL }}
+          PT3_DATABASE_URL: ${{ secrets.PT3_DATABASE_URL }}
           R2_ENDPOINT_URL: ${{ secrets.PT3_R2_ENDPOINT_URL }}
           R2_IMAGES_BUCKET: ${{ secrets.PT3_R2_IMAGES_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.PT3_R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.PT3_R2_SECRET_ACCESS_KEY }}
-        run: node scripts/verify-pt3.mjs --r2
+        run: node scripts/verify-pt3.mjs
 
   gitleaks:
     name: Búsqueda de secretos
