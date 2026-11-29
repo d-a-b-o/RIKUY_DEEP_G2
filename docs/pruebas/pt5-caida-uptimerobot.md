@@ -46,6 +46,29 @@ Adjuntar en Jira capturas de los dos correos, con la dirección del destinatario
 
 **Criterio de aprobación:** llegan las dos alertas, sin el prefijo `TEST`, y la de caída llega en menos de 10 minutos.
 
+## Ejecución desde GitHub Actions
+
+El workflow manual `PT5 - Caída simulada de un endpoint de prueba` usa una
+referencia temporal del repositorio público como endpoint HTTP. Usa el token
+automático de Actions con permiso de escritura sobre el contenido del
+repositorio. El monitor temporal se gestiona en UptimeRobot y se usa el mismo
+contacto de correo verificado. Esta variante prescinde de credenciales R2.
+
+1. Cuando el workflow esté en `main`, ejecútalo con `prepare`. Copia la URL
+   pública del resumen de Actions. Debe devolver HTTP 200.
+2. Crea un monitor HTTP(s) temporal `RIKDP-225 caída simulada` para esa URL.
+   Usa un intervalo de 5 minutos, activa los correos de caída y recuperación,
+   y espera a que el monitor indique **Up**.
+3. Ejecuta `exercise`. Actions retira la referencia, comprueba HTTP 404,
+   espera 10 minutos para que se compruebe la caída y restaura HTTP 200.
+   Si se interrumpe la ejecución y el recurso sigue caído, usa `prepare`
+   para restaurarlo.
+4. Registra los dos correos recibidos y el historial del monitor. Calcula el
+   tiempo de detección usando la hora del HTTP 404 del resumen. Adjunta el
+   enlace de la ejecución y la evidencia de los mensajes en Jira.
+5. Pausa o elimina el monitor temporal antes de ejecutar `cleanup`, que retira
+   la referencia de prueba.
+
 ## Por qué así
 
 - No se apaga la web ni la base de datos, ni se cambia la configuración de Vercel: la demo y las estaciones no se ven afectadas.

@@ -1,0 +1,105 @@
+name: PT5 - Caída simulada de un endpoint de prueba
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Preparar, simular o retirar la referencia de prueba
+        type: choice
+        options:
+          - prepare
+          - exercise
+          - cleanup
+        required: true
+
+permissions: {}
+
+concurrency:
+  group: pt5-uptime-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.ref_name == github.event.repository.default_branch && !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Gestionar la referencia exclusiva de PT5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=pt5-uptimerobot-probe
+          ref="refs/tags/$tag"
+          marker="RIKDP-225: referencia temporal gestionada por pt5-uptime.yml"
+          api="repos/$GITHUB_REPOSITORY/git"
+          url="https://api.github.com/$api/ref/tags/$tag"
+
+          timestamp() { date -u +'%Y-%m-%dT%H:%M:%SZ'; }
+          public_status() {
+            curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' \
+              -H 'Cache-Control: no-cache' "$url"
+          }
+          wait_status() {
+            for attempt in {1..12}; do
+              if [[ "$(public_status)" == "$1" ]]; then
+                echo "- $(timestamp) · HTTP $1" | tee -a "$GITHUB_STEP_SUMMARY"
+                return 0
+              fi
+              sleep 5
+            done
+            echo "::error::El endpoint público no devolvió HTTP $1"
+            return 1
+          }
+          restore_ref() {
+            gh api --method POST "$api/refs" -f ref="$ref" -f sha="$sha" --silent
+          }
+
+          printf '### RIKDP-225 · %s\n\n%s\n\n' "$OPERATION" "$url" >> "$GITHUB_STEP_SUMMARY"
+          matches=$(gh api "$api/matching-refs/tags/$tag")
+          sha=$(jq -r --arg ref "$ref" '.[] | select(.ref == $ref) | .object.sha' <<< "$matches")
+          if [[ -n "$sha" ]]; then
+            actual=$(gh api "$api/tags/$sha" --jq '.message')
+            if [[ "$actual" != "$marker" ]]; then
+              echo "::error::La referencia existente no pertenece al workflow de PT5"
+              exit 1
+            fi
+          fi
+
+          case "$OPERATION" in
+            prepare)
+              if [[ -z "$sha" ]]; then
+                sha=$(gh api --method POST "$api/tags" -f tag="$tag" -f message="$marker" \
+                  -f object="$GITHUB_SHA" -f type=commit \
+                  -f 'tagger[name]=github-actions[bot]' \
+                  -f 'tagger[email]=41898282+github-actions[bot]@users.noreply.github.com' --jq '.sha')
+                restore_ref
+              fi
+              wait_status 200
+              ;;
+            exercise)
+              if [[ -z "$sha" ]]; then
+                echo "::error::Ejecuta prepare y espera el estado Up en UptimeRobot"
+                exit 1
+              fi
+              wait_status 200
+              gh api --method DELETE "$api/$ref" --silent
+              trap 'restore_ref' EXIT
+              trap 'exit 130' INT TERM
+              wait_status 404
+              sleep 600
+              restore_ref
+              trap - EXIT
+              wait_status 200
+              ;;
+            cleanup)
+              if [[ -n "$sha" ]]; then
+                gh api --method DELETE "$api/$ref" --silent
+              fi
+              wait_status 404
+              ;;
+          esac
