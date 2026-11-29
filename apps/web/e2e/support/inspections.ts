@@ -128,12 +128,13 @@ export async function seedBulkInspections(email: string, count: number): Promise
       `INSERT INTO model_version (id, version, artifact_path, input_size, decision_threshold) VALUES ($1, $2, 'pt5/model.json', 400, 0.2437)`,
       [modelId, `pt5-${suffix}`],
     );
+    // El rango predeterminado incluye hoy y los seis días previos en la zona de la planta.
     await client.query(
       `INSERT INTO inspection (id, company_id, batch_id, shift_id, mold_id, part_id, inspector_id, model_version_id, source,
          predicted_verdict, current_verdict, confidence, threshold_applied, image_key, captured_at)
        SELECT gen_random_uuid()::text, $1, $2, ($3::text[])[1 + n % 3], ($4::text[])[1 + n % 4], $5, $6, $7, 'CAMERA',
               v.verdict::verdict, v.verdict::verdict, 0.9, 0.2437, $1 || '/pt5/' || n || '.jpg',
-              now() - (n * (6.9 * 86400 / $8)) * interval '1 second'
+              now() - (n * (6.0 * 86400 / $8)) * interval '1 second'
          FROM generate_series(0, $8 - 1) AS n
          CROSS JOIN LATERAL (SELECT CASE WHEN n % 33 = 0 THEN 'DEFECTIVE' ELSE 'OK' END AS verdict) v`,
       [companyId, batchId, shifts, molds, partId, user.id, modelId, count],

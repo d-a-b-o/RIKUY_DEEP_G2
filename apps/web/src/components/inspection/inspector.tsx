@@ -522,7 +522,7 @@ function Verdict({ result }: { result: Result }) {
         <div>
           <dt className="text-muted-foreground">Tiempo de análisis</dt>
           <dd className="font-medium tabular-nums">
-            {Math.round(result.inferenceMs)} ms
+            <data data-testid="inference-ms" value={result.inferenceMs}>{Math.round(result.inferenceMs)} ms</data>
           </dd>
         </div>
         <div className="min-w-0">
