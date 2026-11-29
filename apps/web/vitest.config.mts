@@ -16,5 +16,11 @@ export default defineConfig({
     exclude: ["**/node_modules/**", "**/.next/**", "src/generated/**", "e2e/**"],
     // Las pruebas de integración comparten la base de datos.
     fileParallelism: false,
+    coverage: {
+      include: ["src/lib/**/*.ts"],
+      exclude: ["**/*.test.ts", "**/*.d.ts"],
+      reporter: ["text-summary", "json-summary", "html"],
+      thresholds: { lines: 70 },
+    },
   },
 });

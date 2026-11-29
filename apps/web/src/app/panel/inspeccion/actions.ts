@@ -6,6 +6,7 @@ import { getDb, isDatabaseConfigured } from "@/lib/db";
 import {
   correctVerdict,
   getManualInspectionContext,
+  getManualBatchTotals,
   InspectionError,
   loadActor,
   recordInspection,
@@ -16,6 +17,7 @@ import {
 import type { CorrectVerdictInput, RecordInspectionInput } from "@/lib/inspections/schema";
 import { canRecord } from "@/lib/inspections/rules";
 import { createImageUpload, isStorageConfigured, type ImageUpload } from "@/lib/storage/r2";
+import { z } from "zod";
 
 /**
  * Server Actions de la trazabilidad (HU24). Siguen la secuencia de
@@ -94,6 +96,13 @@ export async function saveInspection(input: RecordInspectionInput): Promise<Acti
 /** Lotes abiertos y turnos activos para la inspección manual (HU35-T02). */
 export async function loadInspectionContext(): Promise<ActionResult<ManualInspectionContext>> {
   return run("inspecciones:crear", "loadInspectionContext", (actor) => getManualInspectionContext({ db: getDb() }, actor));
+}
+
+export async function loadBatchTotals(batchId: string) {
+  return run("inspecciones:crear", "loadBatchTotals", (actor) => {
+    if (!z.uuid().safeParse(batchId).success) throw new InspectionError("INVALID", "Selecciona un lote válido");
+    return getManualBatchTotals(getDb(), actor, batchId);
+  });
 }
 
 /** Corrige el veredicto de una inspección como evento nuevo (HU40). */

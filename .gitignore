@@ -10,6 +10,8 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+/ml/.coverage
+/ml/coverage/
 .ruff_cache/
 /reports/
 /ci-reference-resnet.zip

@@ -33,6 +33,10 @@ function run(script: string, change: (i: number) => number = () => 0) {
 }
 
 describe("detector de piezas (HU44-T02)", () => {
+  it("espera fotogramas estables después de una secuencia borrosa con movimiento", () => {
+    const { events } = run("eemmqmqmqqqqqq");
+    expect(events).toEqual([{ frame: 10, warnings: [] }]);
+  });
   it("inspecciona una pieza una sola vez: llega, se detiene 3 fotogramas y sale", () => {
     const { events, phase } = run("eeemmmqqqqqqqqmmmeee");
     expect(events).toEqual([{ frame: 8, warnings: [] }]);

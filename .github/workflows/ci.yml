@@ -130,7 +130,15 @@ jobs:
         run: npm run typecheck
 
       - name: Test
-        run: npm test
+        run: npm test -- --coverage
+
+      - name: Reporte de cobertura web
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cobertura-web
+          path: apps/web/coverage/
+          retention-days: 14
 
       - name: Build
         run: npm run build
@@ -209,7 +217,27 @@ jobs:
         run: ruff format --check .
 
       - name: Pytest
-        run: pytest
+        run: pytest --cov=. --cov-config=.coveragerc --cov-report=term-missing --cov-report=html:coverage --cov-report=json:coverage/coverage.json
+
+      - name: Comparar cobertura con el objetivo PT2
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          totals = json.loads(Path("coverage/coverage.json").read_text())["totals"]
+          measured = totals["percent_covered"]
+          if measured < 80:
+              print(f"::warning title=RIKDP-261 · Cobertura ML::{measured:.2f}% de líneas, objetivo 80%.")
+          PY
+
+      - name: Reporte de cobertura ML
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cobertura-ml
+          path: ml/coverage/
+          retention-days: 14
 
   convenciones:
     permissions:
