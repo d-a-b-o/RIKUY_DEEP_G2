@@ -12,6 +12,9 @@ declare global {
       noFrames: boolean;
       playFails: boolean;
       resolvePending?: () => void;
+      devices: { deviceId: string; label: string }[];
+      constraints: MediaStreamConstraints[];
+      missingDevice?: string;
     };
   }
 }
@@ -23,7 +26,9 @@ test.beforeEach(async ({ page }) => {
     window.cameraQA = { model: "ready", predictionFails: false, predictions: 0, holdPrediction: false };
     const model = new URL(location.href).searchParams.get("model");
     if (model === "loading" || model === "error") window.cameraQA.model = model;
-    window.mediaQA = { mode: "ready", streams: [], requests: 0, noFrames: false, playFails: false };
+    window.mediaQA = {
+      mode: "ready", streams: [], requests: 0, noFrames: false, playFails: false, devices: [], constraints: [],
+    };
     const originalPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () {
       if (window.mediaQA.playFails) return Promise.reject(new DOMException("QA", "NotSupportedError"));
@@ -34,10 +39,17 @@ test.beforeEach(async ({ page }) => {
       get() { return window.mediaQA.noFrames ? 0 : readyState.get!.call(this); },
     });
     Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
+      enumerateDevices: async () =>
+        window.mediaQA.devices.map((d) => ({ ...d, kind: "videoinput", groupId: "qa", toJSON: () => d })),
+      addEventListener: () => {},
+      removeEventListener: () => {},
       getUserMedia: async (constraints: MediaStreamConstraints) => {
         if (constraints.audio !== false) throw new Error("No se debe solicitar micrófono");
         const state = window.mediaQA;
         state.requests++;
+        state.constraints.push(constraints);
+        const wanted = ((constraints.video as MediaTrackConstraints).deviceId as { exact?: string } | undefined)?.exact;
+        if (wanted && wanted === state.missingDevice) throw new DOMException("QA", "OverconstrainedError");
         const names = { denied: "NotAllowedError", absent: "NotFoundError", busy: "NotReadableError" };
         if (state.mode in names) throw new DOMException("QA", names[state.mode as keyof typeof names]);
         if (state.mode === "pending") await new Promise<void>((resolve) => { state.resolvePending = resolve; });
@@ -93,7 +105,9 @@ test("captura sintética, recorte y resultado; libera al cambiar de origen", asy
     const canvas = node as HTMLCanvasElement;
     return { width: canvas.width, height: canvas.height, center: [...canvas.getContext("2d")!.getImageData(200, 200, 1, 1).data] };
   });
-  expect(pixel).toEqual({ width: 400, height: 400, center: [238, 238, 238, 255] });
+  // Desde RIKDP-250 el canvas guarda el recorte central a su tamaño original (720 px de alto en
+  // esta cámara de 1280×720); el reescalado a 400×400 lo hace el modelo.
+  expect(pixel).toEqual({ width: 720, height: 720, center: [238, 238, 238, 255] });
   await evidence(page, "captura-sintetica-escritorio");
   await page.getByRole("button", { name: "Subir imagen", exact: true }).click();
   await allStopped(page);
@@ -262,3 +276,61 @@ for (const width of [360, 768, 1280]) {
     await evidence(page, `teclado-${width}`);
   });
 }
+
+test.describe("selector de cámara (RIKDP-187)", () => {
+  const twoCameras = [
+    { deviceId: "integrada", label: "Cámara integrada" },
+    { deviceId: "usb", label: "Webcam USB" },
+  ];
+  const requested = (page: Page) =>
+    page.evaluate(() =>
+      window.mediaQA.constraints.map((c) => {
+        const video = c.video as MediaTrackConstraints;
+        return (video.deviceId as { exact?: string } | undefined)?.exact ?? video.facingMode ?? null;
+      }),
+    );
+
+  test("con una sola cámara el selector se muestra deshabilitado", async ({ page }) => {
+    await page.addInitScript(() => { window.mediaQA.devices = [{ deviceId: "unica", label: "Única" }]; });
+    await openCamera(page);
+    await expect(capture(page)).toBeEnabled();
+    await expect(page.getByLabel("Cámara", { exact: true })).toBeDisabled();
+  });
+
+  test("cambia de cámara, libera la anterior y recuerda la elección", async ({ page }) => {
+    await page.addInitScript((devices) => { window.mediaQA.devices = devices; }, twoCameras);
+    await openCamera(page);
+    await expect(capture(page)).toBeEnabled();
+    const selector = page.getByLabel("Cámara", { exact: true });
+    await expect(selector).toBeEnabled();
+    await expect(selector.locator("option")).toHaveText(["Predeterminada (trasera si hay)", "Cámara integrada", "Webcam USB"]);
+    expect(await requested(page)).toEqual(["environment"]);
+
+    await selector.selectOption("usb");
+    await expect(capture(page)).toBeEnabled();
+    expect(await requested(page)).toEqual(["environment", "usb"]);
+    // El stream anterior se detuvo; solo queda vivo el de la cámara elegida.
+    await expect.poll(() => page.evaluate(() => window.mediaQA.streams.filter((s) => s.active).length)).toBe(1);
+    await capture(page).click();
+    await expect(page.getByTestId("veredicto")).toHaveText("OK");
+
+    await page.reload();
+    await camera(page).click();
+    await expect(capture(page)).toBeEnabled();
+    expect(await requested(page)).toEqual(["usb"]);
+    await expect(page.getByLabel("Cámara", { exact: true })).toHaveValue("usb");
+  });
+
+  test("si la cámara recordada ya no está, vuelve a la predeterminada", async ({ page }) => {
+    await page.addInitScript((devices) => {
+      window.localStorage.setItem("rikuydeep-camara", "desconectada");
+      window.mediaQA.devices = devices;
+      window.mediaQA.missingDevice = "desconectada";
+    }, twoCameras);
+    await openCamera(page);
+    await expect(capture(page)).toBeEnabled();
+    expect(await requested(page)).toEqual(["desconectada", "environment"]);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(await page.evaluate(() => window.localStorage.getItem("rikuydeep-camara"))).toBeNull();
+  });
+});

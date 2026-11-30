@@ -17,7 +17,14 @@ Desde RIKDP-192, 193 y 194, `/panel/inspeccion` completa la secuencia pendiente 
 
 Pruebas: `manual-save.test.ts` (unitarias), `service.test.ts` (contexto por empresa) y `e2e/inspection-save.spec.ts`. Esta última usa el modelo real y un R2 simulado, y cubre el registro con foto, la falla de subida, el reintento sin duplicar y axe.
 
-Siguen pendientes el selector de cámara (RIKDP-187) y la prueba con webcam física (RIKDP-191). El resto de este documento es la auditoría original del 2026-11-09.
+**Selector de cámara (RIKDP-187, 2026-11-30).** Al conceder el permiso, la pantalla lista las cámaras con `enumerateDevices` y muestra el selector «Cámara». Con una sola cámara aparece deshabilitado.
+- La opción «Predeterminada» usa la trasera (`facingMode: environment`); una cámara elegida se pide con `deviceId: exact`.
+- Al cambiar de cámara se detiene el stream anterior y se recuerda la elección en el equipo (`rikuydeep-camara`).
+- Si la cámara recordada ya no está conectada (`NotFoundError` u `OverconstrainedError`), vuelve a la predeterminada sin mostrar error.
+- Conectar o desconectar una cámara (`devicechange`) actualiza la lista.
+- Lo cubren las pruebas «selector de cámara» de `e2e/camera-exploratory.spec.ts` (`npm run test:camera`).
+
+Sigue pendiente la prueba con webcam física (RIKDP-191). El resto de este documento es la auditoría original del 2026-11-09.
 
 ## Estado y límite de la integración
 

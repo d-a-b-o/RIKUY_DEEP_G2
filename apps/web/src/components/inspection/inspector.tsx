@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
   type InspectionModel,
   type LoadStage,
@@ -624,6 +624,10 @@ function CameraInput({
   const [cameraStatus, setCameraStatus] = useState(
     "Esperando permiso y el primer fotograma de la cámara…",
   );
+  // Selector de cámara (HU34-T01, RIKDP-187): "" = la trasera o la que elija el navegador.
+  const [devices, setDevices] = useState<CameraDevice[]>([]);
+  const [deviceId, setDeviceId] = useState(rememberedCamera);
+  const selectorId = useId();
   const continuous = batch?.continuous ?? false;
   const onCapture = batch?.onCapture;
   const captureHandler = useRef(onCapture);
@@ -710,17 +714,23 @@ function CameraInput({
           fail("Este navegador no permite usar la cámara. Abre la aplicación mediante HTTPS en un navegador compatible.");
           return;
         }
-        const media = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: "environment",
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
+        let media: MediaStream;
+        try {
+          media = await navigator.mediaDevices.getUserMedia(cameraConstraints(deviceId));
+        } catch (error: unknown) {
+          // La cámara recordada ya no está conectada: se vuelve a la predeterminada.
+          const missing = error instanceof DOMException && ["NotFoundError", "OverconstrainedError"].includes(error.name);
+          if (!deviceId || !missing) throw error;
+          rememberCamera("");
+          media = await navigator.mediaDevices.getUserMedia(cameraConstraints(""));
+        }
         if (cancelled)
           return media.getTracks().forEach((track) => track.stop());
         stream = media;
+        // Los nombres de las cámaras solo se conocen después de conceder el permiso.
+        const list = await listCameras();
+        if (cancelled) return;
+        setDevices(list);
         if (!video || !media.getVideoTracks().length || media.getVideoTracks().some((track) => track.readyState === "ended")) {
           disconnected();
           return;
@@ -742,14 +752,22 @@ function CameraInput({
         );
       }
     }
+    // Conectar o desconectar una cámara USB actualiza la lista sin reiniciar la actual.
+    const refreshDevices = () => {
+      void listCameras().then((list) => {
+        if (!cancelled) setDevices(list);
+      });
+    };
+    navigator.mediaDevices?.addEventListener?.("devicechange", refreshDevices);
     void start();
     return () => {
       cancelled = true;
+      navigator.mediaDevices?.removeEventListener?.("devicechange", refreshDevices);
       video?.removeEventListener("loadeddata", firstFrame);
       video?.removeEventListener("playing", firstFrame);
       release();
     };
-  }, [onError, active, attempt]);
+  }, [onError, active, attempt, deviceId]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -772,6 +790,33 @@ function CameraInput({
       <p role="status" className="text-sm text-muted-foreground">
         {cameraStatus}
       </p>
+      {devices.length > 0 ? (
+        <div className="flex flex-col gap-1.5 text-sm font-medium">
+          <label htmlFor={selectorId}>Cámara</label>
+          <select
+            id={selectorId}
+            className="ui-input"
+            value={deviceId}
+            disabled={disabled || devices.length < 2}
+            onChange={(event) => {
+              const id = event.target.value;
+              rememberCamera(id);
+              setLive(false);
+              onError(null);
+              setCameraStatus("Cambiando de cámara…");
+              setActive(true);
+              setDeviceId(id);
+            }}
+          >
+            <option value="">Predeterminada (trasera si hay)</option>
+            {devices.map((device, index) => (
+              <option key={device.deviceId} value={device.deviceId}>
+                {device.label || `Cámara ${index + 1}`}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       {!batch && <button
         type="button"
         disabled={disabled || !live}
@@ -827,4 +872,45 @@ function CameraInput({
       </p>
     </div>
   );
+}
+
+type CameraDevice = { deviceId: string; label: string };
+
+const CAMERA_KEY = "rikuydeep-camara";
+
+function rememberedCamera(): string {
+  try {
+    return window.localStorage.getItem(CAMERA_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function rememberCamera(deviceId: string) {
+  try {
+    if (deviceId) window.localStorage.setItem(CAMERA_KEY, deviceId);
+    else window.localStorage.removeItem(CAMERA_KEY);
+  } catch {
+    // Sin almacenamiento local: solo se pierde la preferencia.
+  }
+}
+
+/** Restricciones de getUserMedia: la cámara elegida o, si no hay, la trasera. */
+export function cameraConstraints(deviceId: string): MediaStreamConstraints {
+  const size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+  return {
+    video: deviceId ? { deviceId: { exact: deviceId }, ...size } : { facingMode: "environment", ...size },
+    audio: false,
+  };
+}
+
+async function listCameras(): Promise<CameraDevice[]> {
+  try {
+    const all = (await navigator.mediaDevices?.enumerateDevices?.()) ?? [];
+    return all
+      .filter((device) => device.kind === "videoinput" && device.deviceId)
+      .map((device) => ({ deviceId: device.deviceId, label: device.label }));
+  } catch {
+    return [];
+  }
 }
