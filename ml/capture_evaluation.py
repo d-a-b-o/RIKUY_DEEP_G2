@@ -106,7 +106,7 @@ def compare_metrics(baseline, captured):
     }
 
 
-def measure(manifest_path, run, baseline_path):
+def measure(manifest_path, run, baseline_path):  # sin-cobertura-ci: requiere tensorflow
     import tensorflow as tf
 
     manifest_path, run = Path(manifest_path).resolve(), Path(run).resolve()

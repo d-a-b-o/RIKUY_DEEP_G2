@@ -127,7 +127,7 @@ def reports(directory, report):
         (directory / "differences.csv").unlink()  # No conservar CSV de una ejecución anterior tras un error.
 
 
-def run(config_path, output):
+def run(config_path, output):  # sin-cobertura-ci: requiere tensorflow
     """Paths relativos al JSON; ambos contratos deben coincidir exactamente."""
     config_path = Path(config_path).resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))

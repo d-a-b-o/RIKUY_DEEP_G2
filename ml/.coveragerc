@@ -5,3 +5,11 @@ omit =
 
 [report]
 show_missing = True
+
+# Funciones que solo corren con TensorFlow, un navegador, Kaggle o matplotlib.
+# El CI de ML no instala esas dependencias (requirements-ci.txt); se ejercitan
+# en los flujos con el modelo real: HU22 (model-regression.yml), PT1 (pt1-parity.yml)
+# y el notebook de entrenamiento. Se marcan en su línea `def` (RIKDP-261).
+exclude_also =
+    \# sin-cobertura-ci
+    if __name__ == .__main__.:

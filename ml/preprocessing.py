@@ -65,7 +65,7 @@ def augment_training_image(image, seed=None):
     return ImageEnhance.Brightness(image).enhance(float(rng.uniform(0.85, 1.15)))
 
 
-def make_tf_dataset(paths, labels, training=False, batch_size=32, seed=42, augment=None):
+def make_tf_dataset(paths, labels, training=False, batch_size=32, seed=42, augment=None):  # sin-cobertura-ci
     """Shuffle sólo en train; augment=None conserva compatibilidad con training."""
     import tensorflow as tf
 

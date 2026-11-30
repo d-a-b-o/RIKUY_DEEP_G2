@@ -11,7 +11,7 @@ import numpy as np
 from ml.regression import require_ready_reference, sha256, validate_golden, write_json
 
 
-def prepare(config_path, output):
+def prepare(config_path, output):  # sin-cobertura-ci: requiere tensorflow
     import tensorflow as tf
 
     config_path, output = Path(config_path).resolve(), Path(output).resolve()

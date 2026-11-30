@@ -87,7 +87,7 @@ def browser_tensor(page, path):
     return np.frombuffer(base64.b64decode(result["data"], validate=True), dtype="<f4").reshape(result["shape"])
 
 
-def measure(root, backend="cpu"):
+def measure(root, backend="cpu"):  # sin-cobertura-ci: requiere tensorflow
     # Imports remain lazy: the lightweight ML test suite needs neither browser nor TensorFlow.
     import tensorflow as tf
     from playwright.sync_api import sync_playwright
