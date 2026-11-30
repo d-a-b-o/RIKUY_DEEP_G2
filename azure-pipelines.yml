@@ -1,0 +1,180 @@
+trigger:
+  branches:
+    include: [main]
+pr:
+  branches:
+    include: [main]
+
+parameters:
+  - name: operation
+    type: string
+    default: ci
+    values: [ci, plan, deploy, stop]
+  - name: rollbackBuildId
+    type: string
+    default: none
+  - name: modelVersion
+    type: string
+    default: active
+  - name: demoMinutes
+    type: number
+    default: 0
+    values: [0, 15, 30]
+  - name: pilotCostApproved
+    type: boolean
+    default: false
+
+pool:
+  vmImage: ubuntu-latest
+
+resources:
+  containers:
+    - container: postgres
+      image: postgres:16
+      env:
+        POSTGRES_HOST_AUTH_METHOD: trust
+        POSTGRES_DB: rikuydeep
+      ports: [5432]
+      options: --health-cmd "pg_isready -U postgres -d rikuydeep" --health-interval 5s --health-retries 12
+
+stages:
+  - stage: CI
+    condition: or(eq('${{ parameters.operation }}', 'ci'), eq('${{ parameters.operation }}', 'deploy'))
+    jobs:
+      - job: Web
+        timeoutInMinutes: 45
+        services:
+          postgres: postgres
+        steps:
+          - checkout: self
+            fetchDepth: 0
+            persistCredentials: false
+          - task: UseNode@1
+            inputs:
+              version: '22.x'
+          - bash: bash infra/azure/gitleaks.sh
+            displayName: Gitleaks
+          - bash: |
+              set -euo pipefail
+              export DATABASE_URL="postgresql://postgres@127.0.0.1:$PG_PORT/rikuydeep"
+              export BETTER_AUTH_SECRET="$(openssl rand -hex 32)"
+              npm ci
+              npm audit --omit=dev --audit-level=high
+              npm run sbom -- "$(Common.TestResultsDirectory)/web.cdx.json"
+              npm run db:deploy
+              npm run db:check
+              npm run lint
+              npm run typecheck
+              npm test -- --reporter=default --reporter=junit --outputFile="$(Common.TestResultsDirectory)/vitest.xml"
+              npm run build
+              npx playwright install --with-deps chromium
+              npm run test:smoke -- --reporter=list,junit
+            workingDirectory: apps/web
+            displayName: Verificar y compilar Next.js
+            env:
+              PG_PORT: $(Agent.Services.postgres.Ports.5432)
+              NEXT_PUBLIC_SITE_URL: http://localhost:3100
+              E2E_EXPECT_DATABASE: '1'
+              PLAYWRIGHT_JUNIT_OUTPUT_FILE: $(Common.TestResultsDirectory)/playwright.xml
+          - task: PublishTestResults@2
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: JUnit
+              searchFolder: $(Common.TestResultsDirectory)
+              testResultsFiles: '*.xml'
+          - publish: $(Common.TestResultsDirectory)
+            artifact: tests-web
+            condition: succeededOrFailed()
+      - job: Model
+        timeoutInMinutes: 25
+        steps:
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: '3.13'
+          - bash: |
+              set -euo pipefail
+              python -m pip install -r ml/requirements-ci.txt
+              python -m pytest -c ml/pytest.ini ml/tests/test_regression.py ml/tests/test_regression_data.py --junitxml="$(Common.TestResultsDirectory)/regression.xml"
+            displayName: Regresión de modelo
+          - task: PublishTestResults@2
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: JUnit
+              searchFolder: $(Common.TestResultsDirectory)
+              testResultsFiles: regression.xml
+
+  - ${{ if ne(parameters.operation, 'ci') }}:
+      - stage: Pilot
+        ${{ if eq(parameters.operation, 'deploy') }}:
+          dependsOn: [CI]
+        ${{ else }}:
+          dependsOn: []
+        condition: and(succeeded(), eq(variables['Build.Reason'], 'Manual'), in(variables['Build.SourceBranch'], 'refs/heads/main', 'refs/heads/RIKDP-293-migrar-ci-cd-a-azure-pipelines-con-suspension-por'))
+        lockBehavior: sequential
+        variables:
+          - group: rikuy-azure-pilot
+        jobs:
+          - deployment: Azure
+            environment: rikuy-azure-pilot
+            timeoutInMinutes: 55
+            cancelTimeoutInMinutes: 5
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - download: none
+                    - checkout: self
+                      persistCredentials: false
+                    - ${{ if eq(parameters.operation, 'deploy') }}:
+                        - bash: |
+                            set -e
+                            [[ "${PILOT_COST_APPROVED,,}" == true ]]
+                            echo 'Aprovisionamiento del piloto autorizado en esta ejecución.'
+                          env:
+                            PILOT_COST_APPROVED: ${{ parameters.pilotCostApproved }}
+                          displayName: Verificar autorización de coste
+                    - task: AzureCLI@2
+                      name: pilot
+                      displayName: Ejecutar operación IaC del piloto
+                      inputs:
+                        azureSubscription: rikuy-azure-pilot
+                        scriptType: bash
+                        scriptLocation: inlineScript
+                        inlineScript: bash infra/azure/pilot.sh "${{ parameters.operation }}"
+                      env:
+                        POSTGRES_PASSWORD: $(PILOT_POSTGRES_PASSWORD)
+                        BETTER_AUTH_SECRET: $(PILOT_BETTER_AUTH_SECRET)
+                        SEED_DEMO_PASSWORD: $(PILOT_DEMO_PASSWORD)
+                        MODEL_SOURCE_URL: $(MODEL_SOURCE_URL)
+                        ROLLBACK_BUILD_ID: ${{ iif(eq(parameters.rollbackBuildId, 'none'), '', parameters.rollbackBuildId) }}
+                        PILOT_MODEL_VERSION: ${{ iif(eq(parameters.modelVersion, 'active'), '', parameters.modelVersion) }}
+                        R2_ENDPOINT_URL: $(R2_ENDPOINT_URL)
+                        R2_IMAGES_BUCKET: $(R2_IMAGES_BUCKET)
+                        R2_ACCESS_KEY_ID: $(R2_ACCESS_KEY_ID)
+                        R2_SECRET_ACCESS_KEY: $(R2_SECRET_ACCESS_KEY)
+                    - ${{ if eq(parameters.operation, 'deploy') }}:
+                        - bash: bash infra/azure/smoke.sh
+                          displayName: Comprobar salud, autenticación y publicación del modelo
+                          env:
+                            SITE_URL: $(PilotSiteUrl)
+                            MANIFEST_URL: $(PilotManifestUrl)
+                            DEMO_PASSWORD: $(PILOT_DEMO_PASSWORD)
+                            DEMO_MINUTES: ${{ parameters.demoMinutes }}
+                        - ${{ if eq(parameters.demoMinutes, 0) }}:
+                            - task: AzureCLI@2
+                              displayName: Comprobar escalado a cero y arranque HTTP
+                              inputs:
+                                azureSubscription: rikuy-azure-pilot
+                                scriptType: bash
+                                scriptLocation: inlineScript
+                                inlineScript: bash infra/azure/pilot.sh idle
+                              env:
+                                SITE_URL: $(PilotSiteUrl)
+                        - task: AzureCLI@2
+                          condition: and(always(), eq(variables['PilotAttempted'], 'yes'))
+                          displayName: Detener PostgreSQL del piloto
+                          inputs:
+                            azureSubscription: rikuy-azure-pilot
+                            scriptType: bash
+                            scriptLocation: inlineScript
+                            inlineScript: bash infra/azure/pilot.sh stop
