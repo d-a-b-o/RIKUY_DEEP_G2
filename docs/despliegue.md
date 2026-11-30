@@ -276,7 +276,7 @@ ejecutan con una conexión federada, limitada al grupo de recursos del piloto.
 
 | Servicio | Configuración y consumo en reposo |
 | --- | --- |
-| Container Apps | Consumption, 0–1 réplicas, sin espacio de Log Analytics creado por el entorno. Las peticiones pueden reactivar la aplicación. App Service y Static Web Apps son alternativas a evaluar por runtime y coste base. |
+| Container Apps | Consumption, 0–1 réplicas. El entorno usa Azure Monitor como opción de logs y la plantilla omite destinos de diagnóstico y workspaces de Log Analytics. Las peticiones pueden reactivar la aplicación. App Service y Static Web Apps son alternativas a evaluar por runtime y coste base. |
 | PostgreSQL | Burstable B1ms, 32 GB, sin alta disponibilidad. Detenerlo suspende el cómputo. El almacenamiento y las copias pueden consumir crédito. Flexible Server vuelve a arrancar automáticamente a los siete días. |
 | ACR, Blob y DNS | ACR Basic, Blob LRS y DNS privado pueden consumir crédito aunque el sitio no reciba visitas. Verifica las cuotas de tu suscripción y, tras conservar los resultados, retira los recursos piloto que ya no necesites. |
 | Modelos e imágenes | Blob publica solo los artefactos de modelos aprobados. Las fotos siguen en el bucket privado R2 de pruebas hasta validar un adaptador Blob con SAS y aislamiento por empresa. |
