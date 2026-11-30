@@ -69,6 +69,31 @@ contacto de correo verificado. Esta variante prescinde de credenciales R2.
 5. Pausa o elimina el monitor temporal antes de ejecutar `cleanup`, que retira
    la referencia de prueba.
 
+## Ejecución del 29 de noviembre de 2026 (GitHub Actions)
+
+La variante de Actions se ejecutó en `main`. Las horas salen del resumen de cada corrida y están en UTC (Lima = UTC−5).
+
+| Paso | Corrida | Resultado |
+| --- | --- | --- |
+| `prepare` | [46320395257](https://github.com/d-a-b-o/RIKUY_DEEP_G2/actions/runs/46320395257) | 22:55:05 · HTTP 200 |
+| `exercise`, comprobación inicial | [46320470353](https://github.com/d-a-b-o/RIKUY_DEEP_G2/actions/runs/46320470353) | 23:10:09 · HTTP 200 |
+| `exercise`, caída (referencia retirada) | ídem | **23:10:25 · HTTP 404** |
+| `exercise`, recuperación (referencia restaurada) | ídem | **23:20:26 · HTTP 200**, tras 10 min caído |
+| `cleanup` | — | No figura entre las corridas del workflow: la referencia de prueba sigue publicada |
+
+| Dato | Valor |
+| --- | --- |
+| Fecha | 2026-11-29 |
+| ID del monitor temporal | *(pendiente: copiar de UptimeRobot)* |
+| Hora de la caída | 23:10:25 UTC (18:10:25 en Lima) |
+| Hora del correo DOWN (sin «TEST») | *(pendiente: del correo recibido)* |
+| Hora de la recuperación | 23:20:26 UTC (18:20:26 en Lima) |
+| Hora del correo UP | *(pendiente: del correo recibido)* |
+| Tiempo de detección (correo DOWN − 23:10:25) | *(pendiente)* |
+| Monitor temporal pausado o borrado | *(pendiente)* |
+
+Para cerrar RIKDP-225 faltan las horas de los correos DOWN y UP, las capturas de ambos y del historial del monitor (*Latest events*) en Jira. También hay que ejecutar `cleanup` después de pausar el monitor. La caída y la recuperación del endpoint sí quedan acreditadas por las corridas anteriores.
+
 ## Por qué así
 
 - No se apaga la web ni la base de datos, ni se cambia la configuración de Vercel: la demo y las estaciones no se ven afectadas.
