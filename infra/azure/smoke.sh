@@ -17,7 +17,3 @@ python -c 'import json,os; print(json.dumps({"email":"inspector@demo.rikuydeep.t
     --cookie-jar "$directory/cookies" "$SITE_URL/api/auth/sign-in/email"
 curl --fail --silent --show-error --max-time 30 --cookie "$directory/cookies" "$SITE_URL/panel/inspeccion" |
   python -c 'import os, sys; sys.exit(os.environ["MANIFEST_URL"] not in sys.stdin.read())'
-if (( DEMO_MINUTES > 0 )); then
-  echo "Ventana máxima de demo: $DEMO_MINUTES min. $SITE_URL"
-  sleep "$(( DEMO_MINUTES * 60 ))"
-fi

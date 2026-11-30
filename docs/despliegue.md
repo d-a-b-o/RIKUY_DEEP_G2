@@ -255,11 +255,27 @@ ejecutan con una conexión federada, limitada al grupo de recursos del piloto.
   con ETag. El job de Container Apps aplica Prisma y registra las versiones
   en PostgreSQL privado. La aplicación arranca con la imagen identificada
   por digest. Conserva el identificador del build y el digest para una reversión.
-- **Inactividad.** Con `demoMinutes=0` se verifica cero réplicas y reactivación
-  por HTTP. Para una demo elige 15 o 30 minutos. El paso final comprueba
-  PostgreSQL en `Stopped` incluso si hay un fallo. Ante una interrupción del
-  agente, ejecuta `operation=stop` y comprueba el estado en Azure. La web
-  requiere iniciar la base para volver a probar funciones de datos.
+- **Ventana de 48 horas.** Un `deploy` exitoso valida cero réplicas y
+  reactivación por HTTP, detiene la web y PostgreSQL, y programa el próximo
+  inicio a las **18:00 de Lima**. El cierre se fija 48 horas después del
+  inicio programado. Para reutilizar el despliegue existente, ejecuta
+  `operation=schedule48h` antes de las 18:00 del día elegido. Ese comando
+  usa los recursos existentes. Desde las 18:00 se programa el día siguiente.
+  El log imprime las dos fechas.
+- **Automatización.** Mantén el YAML actualizado en `main` de Azure Repos,
+  habilita el pipeline y verifica **Scheduled runs**. Los disparadores del
+  YAML ejecutan la conciliación a las 18:00 Lima y repiten a las 18:15. Los
+  disparadores programados de la interfaz pueden reemplazar los del YAML.
+  La cola del agente y el arranque o apagado de Azure pueden retrasar la
+  transición efectiva. Si una ejecución programada falla, usa
+  `operation=reconcile` para aplicar el estado que corresponda a esa hora.
+  La ventana expirada queda registrada para detener también un eventual
+  reinicio automático de PostgreSQL.
+- **Cierre anticipado.** `operation=stop` vence la ventana y detiene web y
+  PostgreSQL. Confirma ambos estados `Stopped`. ACR, Blob, DNS y el
+  almacenamiento de PostgreSQL pueden seguir consumiendo crédito. Para
+  retirar esos recursos, conserva la evidencia y elimina el grupo dedicado
+  cuando ya no lo necesites.
 - **Prueba manual.** Durante la demo, inicia sesión como
   `inspector@demo.rikuydeep.test`, abre Inspección, espera el modelo y guarda
   una inspección con una imagen de prueba si configuraste R2. Adjunta el
