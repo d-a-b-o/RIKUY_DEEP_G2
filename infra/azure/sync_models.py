@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from urllib.error import HTTPError
@@ -15,7 +16,11 @@ from ml.publication import validate_model_catalog
 
 
 def fetch(url):
-    with urlopen(Request(url, headers={"Cache-Control": "no-cache"}), timeout=60) as response:
+    request = Request(url, headers={
+        "Cache-Control": "no-cache",
+        "User-Agent": "RikuyDeep-Azure-Pilot/1.0",
+    })
+    with urlopen(request, timeout=60) as response:
         if urlsplit(response.url).netloc != urlsplit(url).netloc:
             raise ValueError("El origen redirigió a otro servidor.")
         return response.read(), response.headers.get("ETag")
@@ -48,15 +53,28 @@ def optional_fetch(url):
         return None, None
 
 
-def sync(source, destination, account, selected):
-    if urlsplit(source).scheme != "https" or urlsplit(destination).scheme != "https":
-        raise ValueError("Se requieren orígenes HTTPS.")
-    catalog = json.loads(fetch(source)[0])
+def source_version(source, selected):
+    if urlsplit(source).scheme != "https":
+        raise ValueError("MODEL_SOURCE_URL debe usar HTTPS.")
+    try:
+        catalog = json.loads(fetch(source)[0])
+    except HTTPError as error:
+        host = urlsplit(source).hostname
+        raise RuntimeError(f"MODEL_SOURCE_URL en {host} devolvió HTTP {error.code}. "
+                           "Comprueba que el manifiesto sea legible desde el agente de Azure.") from None
     validate_model_catalog(catalog)
     active_version = selected or catalog["activeVersion"]
     version = next((item for item in catalog["versions"] if item["version"] == active_version), None)
     if version is None:
         raise ValueError("La versión solicitada no está en el catálogo publicado.")
+    return version
+
+
+def sync(source, destination, account, selected):
+    if urlsplit(destination).scheme != "https":
+        raise ValueError("El destino debe usar HTTPS.")
+    version = source_version(source, selected)
+    active_version = version["version"]
     current, etag = optional_fetch(destination)
     if current is not None and not etag:
         raise ValueError("El manifiesto existente no tiene ETag.")
@@ -104,5 +122,12 @@ def sync(source, destination, account, selected):
 
 
 if __name__ == "__main__":
-    sync(os.environ["MODEL_SOURCE_URL"], os.environ["MANIFEST_URL"], os.environ["STORAGE_NAME"],
-         os.getenv("PILOT_MODEL_VERSION"))
+    source = os.environ["MODEL_SOURCE_URL"]
+    selected = os.getenv("PILOT_MODEL_VERSION")
+    if sys.argv[1:] == ["--check-source"]:
+        version = source_version(source, selected)
+        print(f"Manifiesto TF.js accesible. Versión seleccionada: {version['version']}.")
+    elif len(sys.argv) == 1:
+        sync(source, os.environ["MANIFEST_URL"], os.environ["STORAGE_NAME"], selected)
+    else:
+        sys.exit("Uso: python -m infra.azure.sync_models [--check-source]")

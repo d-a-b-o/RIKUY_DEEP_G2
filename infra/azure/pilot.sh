@@ -70,6 +70,9 @@ fi
 [[ ${#BETTER_AUTH_SECRET} -ge 32 && "$BETTER_AUTH_SECRET" != '$('* ]]
 [[ ${#SEED_DEMO_PASSWORD} -ge 12 && "$SEED_DEMO_PASSWORD" != '$('* ]]
 [[ -n "${ROLLBACK_BUILD_ID:-}" || "$MODEL_SOURCE_URL" == https://* ]]
+if [[ -z "${ROLLBACK_BUILD_ID:-}" ]]; then
+  python -m infra.azure.sync_models --check-source
+fi
 
 echo '##vso[task.setvariable variable=PilotAttempted]yes'
 name=$(postgres_name)
