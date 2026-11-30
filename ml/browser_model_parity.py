@@ -27,7 +27,7 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def run(args):
+def run(args):  # sin-cobertura-ci: requiere tensorflow
     import tensorflow as tf
     from playwright.sync_api import sync_playwright
 

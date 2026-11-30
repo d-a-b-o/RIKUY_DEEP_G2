@@ -262,8 +262,10 @@ jobs:
 
           totals = json.loads(Path("coverage/coverage.json").read_text())["totals"]
           measured = totals["percent_covered"]
+          print(f"Cobertura ML: {measured:.2f}% de líneas (objetivo 80%).")
           if measured < 80:
-              print(f"::warning title=RIKDP-261 · Cobertura ML::{measured:.2f}% de líneas, objetivo 80%.")
+              print(f"::error title=RIKDP-261 · Cobertura ML::{measured:.2f}% de líneas, objetivo 80%.")
+              raise SystemExit(1)
           PY
 
       - name: Reporte de cobertura ML

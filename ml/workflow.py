@@ -105,7 +105,7 @@ def preflight(config, stages):
     return {name: ("EJECUTAR / reutilizar si coincide" if stages[name] else "omitir") for name in stages}
 
 
-def download_dataset(config):
+def download_dataset(config):  # sin-cobertura-ci: requiere kagglehub
     """Una sola copia canónica; nunca mezclar una descarga con datos parciales."""
     if config.raw.exists():
         inventory(config)  # rechazar clases vacías y archivos corruptos
@@ -231,7 +231,7 @@ def load_manifest(config):
     return manifest
 
 
-def show_eda(config):
+def show_eda(config):  # sin-cobertura-ci: requiere matplotlib
     import matplotlib.pyplot as plt
     import pandas as pd
 
@@ -306,7 +306,7 @@ def datasets(config, manifest, augmentation=False):
     return output
 
 
-def build_model(kind, learning_rate, dropout, fraction):
+def build_model(kind, learning_rate, dropout, fraction):  # sin-cobertura-ci: requiere tensorflow
     import tensorflow as tf
 
     layers = tf.keras.layers
@@ -379,7 +379,7 @@ def check_artifacts(directory, record):
             raise ValueError(f"Artefacto ausente/modificado: {directory / name}")
 
 
-def train(config, kind="cnn", augmentation=None, learning_rate=1e-3, dropout=0.35, fraction=0.15):
+def train(config, kind="cnn", augmentation=None, learning_rate=1e-3, dropout=0.35, fraction=0.15):  # sin-cobertura-ci
     """Reutilizar corrida completa por huella; una corrida interrumpida exige un nuevo tag."""
     import tensorflow as tf
 
@@ -502,7 +502,7 @@ def select_model(config, directories):
     return max(map(Path, directories), key=rank)
 
 
-def evaluate(config, directory):
+def evaluate(config, directory):  # sin-cobertura-ci: requiere tensorflow
     """Evaluación explícita, posterior a selección; reutiliza reporte verificado."""
     import tensorflow as tf
 

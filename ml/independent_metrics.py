@@ -42,7 +42,7 @@ def evaluate_predictions(rows, probabilities, threshold):
     }
 
 
-def measure(root, run):
+def measure(root, run):  # sin-cobertura-ci: requiere tensorflow
     import tensorflow as tf
 
     root, run = Path(root).resolve(), Path(run).resolve()

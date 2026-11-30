@@ -22,7 +22,7 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
-def measure(config_path, run, export, web, source_report):
+def measure(config_path, run, export, web, source_report):  # sin-cobertura-ci: requiere tensorflow
     import tensorflow as tf
 
     root = Path(__file__).resolve().parents[1]
