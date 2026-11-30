@@ -85,7 +85,11 @@ resource environment 'Microsoft.App/managedEnvironments@2024-03-01' = {
       infrastructureSubnetId: containerSubnet
       internal: false
     }
-    appLogsConfiguration: { destination: 'none' }
+    // Azure CLI transmite null cuando se elige --logs-destination none.
+    appLogsConfiguration: {
+      destination: null
+      logAnalyticsConfiguration: null
+    }
     workloadProfiles: [
       { name: 'Consumption', workloadProfileType: 'Consumption' }
     ]
