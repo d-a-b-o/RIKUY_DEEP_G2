@@ -22,7 +22,7 @@ Prueba de aceptación con un usuario externo, alguien del área de calidad de un
 | `consulta@uat.rikuydeep.test` | Visualizador | Dashboard, historial y reportes (solo lectura) |
 | `estacion@uat.rikuydeep.test` | Estación | Pantalla de la estación automática |
 
-Datos: empresa «Planta piloto RikuyDeep (UAT)», pieza IMP-150 con moldes M-12 y M-13, turnos Mañana, Tarde y Noche, lote L-UAT-01 (cerrado) y L-UAT-02 (abierto), y la estación «Línea 1 · Estación 1» asignada a L-UAT-02. Incluye además unos 7 días de histórico (~650 inspecciones, ~5 % defectuosas, 2 corregidas). Si se vuelve a ejecutar, el script no duplica datos.
+Datos: empresa «Planta piloto RikuyDeep (UAT)», pieza IMP-150 con moldes M-12 y M-13, turnos Mañana, Tarde y Noche, lote L-UAT-01 (cerrado) y L-UAT-02 (abierto), y la estación «Estación 1» de la Línea 1, asignada a L-UAT-02. Incluye además unos 7 días de histórico (~650 inspecciones, ~5 % defectuosas, 2 corregidas). Si se vuelve a ejecutar, el script no duplica datos.
 
 ## 2. Desarrollo de la sesión (60–75 min)
 
