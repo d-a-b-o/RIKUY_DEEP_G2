@@ -217,6 +217,40 @@ ejecutan con una conexión federada, limitada al grupo de recursos del piloto.
 
 ### Configuración inicial
 
+**Desde Azure Cloud Shell.** Abre PowerShell y elige la sesión efímera sin
+cuenta de almacenamiento. Ejecuta `az account list --query "[].{Nombre:name,Id:id}" -o table`
+para identificar la suscripción Azure for Students. El ejemplo usa Central US
+(`centralus`). Confirma la cuota de los servicios en esa región antes de desplegar.
+
+```powershell
+git clone --single-branch --branch RIKDP-293-migrar-ci-cd-a-azure-pipelines-con-suspension-por https://github.com/d-a-b-o/RIKUY_DEEP_G2.git
+Set-Location RIKUY_DEEP_G2
+$pilot = @{ SubscriptionId = '<ID de Azure for Students>'; Location = 'centralus' }
+./infra/azure/bootstrap.ps1 @pilot -WhatIf
+./infra/azure/bootstrap.ps1 @pilot
+```
+
+El script crea el grupo etiquetado y una identidad administrada exclusiva
+del piloto, registra los proveedores y asigna los permisos del grupo.
+La delegación de IAM queda limitada al rol `AcrPull` para identidades de
+servicio. Este paso requiere permisos para crear el grupo, registrar
+proveedores y asignar roles. Usa los identificadores que imprime para
+iniciar en Azure DevOps una conexión ARM de tipo **Managed identity
+(manual)** con **Workload identity federation** y nombre `rikuy-azure-pilot`.
+Copia el **Issuer** y el **Subject identifier** que muestra la conexión y
+completa la federación en la misma sesión de PowerShell:
+
+```powershell
+./infra/azure/bootstrap.ps1 @pilot -Issuer '<Issuer>' -Subject '<Subject identifier>'
+```
+
+Vuelve a Azure DevOps, verifica y guarda la conexión. Continúa con el
+entorno y el grupo de variables de los pasos 3 y 4. El script no crea la
+base, el registro de contenedores, Blob ni el entorno Container Apps. Esos
+recursos se aprovisionan cuando apruebas `operation=deploy`.
+
+**Configuración manual o reutilización de una identidad existente**
+
 1. En Azure crea un grupo dedicado al piloto y asígnale la etiqueta
    `purpose=rikuy-293-pilot`. Comprueba en la suscripción estudiantil el crédito,
    la región, el SKU de PostgreSQL y las cuotas antes de pasar de `plan` a
