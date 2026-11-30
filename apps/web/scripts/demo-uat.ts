@@ -35,6 +35,8 @@ const TAX_ID = "20999999992";
 const COMPANY = "Planta piloto RikuyDeep (UAT)";
 const DOMAIN = "uat.rikuydeep.test";
 const TIME_ZONE = "America/Lima";
+/** La pantalla de la estación muestra «nombre · línea»: el nombre no repite la línea. */
+const STATION_NAME = "Estación 1";
 
 type Args = { modelo: string; umbral: string; dias: number };
 
@@ -189,12 +191,17 @@ async function main() {
       ids[account.key] = id;
     }
 
+    // Hasta el 30/11 la estación se llamaba «Línea 1 · Estación 1» y la pantalla repetía la línea.
+    await db.station.updateMany({
+      where: { companyId: company.id, name: "Línea 1 · Estación 1" },
+      data: { name: STATION_NAME },
+    });
     const station = await db.station.upsert({
-      where: { companyId_name: { companyId: company.id, name: "Línea 1 · Estación 1" } },
+      where: { companyId_name: { companyId: company.id, name: STATION_NAME } },
       update: { currentBatchId: openBatch.id, userId: ids.estacion, active: true },
       create: {
         companyId: company.id,
-        name: "Línea 1 · Estación 1",
+        name: STATION_NAME,
         line: "Línea 1",
         userId: ids.estacion,
         currentBatchId: openBatch.id,
