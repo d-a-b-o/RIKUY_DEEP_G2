@@ -207,3 +207,88 @@ La migración inicial añade reglas que Prisma no expresa, escritas a mano en SQ
 - [ ] `/ingresar` permite entrar con un usuario creado por el seed (en `dev`) y `/panel` muestra su nombre y rol.
 - [ ] «¿Olvidaste tu contraseña?» envía el correo de recuperación (con Resend configurado).
 - [ ] `/panel/inspeccion` carga el modelo y clasifica una foto de una pieza.
+
+## 8. Piloto de Azure DevOps · RIKDP-293
+
+Crea un pipeline apuntando a `azure-pipelines.yml`. Los pushes y las PR
+dirigidas a `main` ejecutan CI. Las operaciones del piloto se lanzan
+manualmente desde `main` o la rama de RIKDP-293. Los comandos de Azure se
+ejecutan con una conexión federada, limitada al grupo de recursos del piloto.
+
+### Configuración inicial
+
+1. En Azure crea un grupo dedicado al piloto y asígnale la etiqueta
+   `purpose=rikuy-293-pilot`. Comprueba en la suscripción estudiantil el crédito,
+   la región, el SKU de PostgreSQL y las cuotas antes de pasar de `plan` a
+   `deploy`. Configura una alerta de presupuesto si la suscripción lo admite.
+2. En Azure DevOps crea la conexión Azure Resource Manager `rikuy-azure-pilot`
+   con Workload Identity Federation y autoriza este pipeline. Los valores
+   `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` y `AZURE_SUBSCRIPTION_ID` del otro
+   proyecto son identificadores reutilizables si coinciden con la identidad
+   y suscripción elegidas. Si reutilizas la identidad, agrega la credencial
+   federada que indique la nueva conexión. La identidad necesita permiso
+   de despliegue, creación de la asignación `AcrPull` de la identidad administrada
+   y operaciones de datos `AcrPush` y `Storage Blob Data Contributor` dentro
+   del grupo piloto. Registra previamente los proveedores Microsoft.App,
+   Microsoft.Network, Microsoft.DBforPostgreSQL, Microsoft.ContainerRegistry,
+   Microsoft.Storage y Microsoft.ManagedIdentity.
+3. Crea el entorno `rikuy-azure-pilot` con un control **Exclusive lock** y el
+   grupo de variables del mismo nombre. Autoriza ambos para el pipeline.
+   Configura como variables comunes `AZURE_SUBSCRIPTION_ID`, `AZURE_RESOURCE_GROUP`,
+   `AZURE_LOCATION`, `AZURE_PREFIX` (por ejemplo, `rikuy293`) y
+   `MODEL_SOURCE_URL` (URL HTTPS del manifiesto publicado y aprobado,
+   por ejemplo `https://bucket.d-a-b-o.dev/dev/manifest.json`).
+4. Marca como secretos `PILOT_POSTGRES_PASSWORD`, `PILOT_BETTER_AUTH_SECRET`
+   y `PILOT_DEMO_PASSWORD`. Usa valores exclusivos del piloto. Para validar
+   el guardado de fotografías, agrega el endpoint y el nombre de un bucket R2
+   de pruebas como `R2_ENDPOINT_URL` y `R2_IMAGES_BUCKET`, y las dos claves
+   `R2_ACCESS_KEY_ID` y `R2_SECRET_ACCESS_KEY` como secretos. Autoriza el origen
+   del piloto en el CORS de ese bucket.
+
+### Operación y evidencia
+
+- **Plan.** Ejecuta `operation=plan` para inspeccionar el cambio de IaC.
+  Estima los costes en la región elegida antes de autorizar el aprovisionamiento.
+- **Despliegue.** Ejecuta `operation=deploy` con `pilotCostApproved=true`.
+  La identidad federada aprovisiona Bicep, publica una versión aprobada de
+  TensorFlow.js en `models/<versión>/` y actualiza `models/manifest.json`
+  con ETag. El job de Container Apps aplica Prisma y registra las versiones
+  en PostgreSQL privado. La aplicación arranca con la imagen identificada
+  por digest. Conserva el identificador del build y el digest para una reversión.
+- **Inactividad.** Con `demoMinutes=0` se verifica cero réplicas y reactivación
+  por HTTP. Para una demo elige 15 o 30 minutos. El paso final comprueba
+  PostgreSQL en `Stopped` incluso si hay un fallo. Ante una interrupción del
+  agente, ejecuta `operation=stop` y comprueba el estado en Azure. La web
+  requiere iniciar la base para volver a probar funciones de datos.
+- **Prueba manual.** Durante la demo, inicia sesión como
+  `inspector@demo.rikuydeep.test`, abre Inspección, espera el modelo y guarda
+  una inspección con una imagen de prueba si configuraste R2. Adjunta el
+  resultado, la ejecución y el estado de PostgreSQL en RIKDP-293.
+- **Reversión.** Pasa un `rollbackBuildId` previo desplegado en el mismo
+  piloto para usar su digest con el esquema existente. Si hubo una migración
+  incompatible, restaura la base desde una copia a un entorno aislado y
+  comprueba la compatibilidad antes de cambiar la conexión. Para volver a
+  otra versión de TensorFlow.js, ejecuta `deploy` con `modelVersion` presente
+  en el catálogo de origen. La versión se activa después de verificar sus
+  archivos y el manifiesto.
+
+### Coste y cobertura del piloto
+
+| Servicio | Configuración y consumo en reposo |
+| --- | --- |
+| Container Apps | Consumption, 0–1 réplicas, sin espacio de Log Analytics creado por el entorno. Las peticiones pueden reactivar la aplicación. App Service y Static Web Apps son alternativas a evaluar por runtime y coste base. |
+| PostgreSQL | Burstable B1ms, 32 GB, sin alta disponibilidad. Detenerlo suspende el cómputo. El almacenamiento y las copias pueden consumir crédito. Flexible Server vuelve a arrancar automáticamente a los siete días. |
+| ACR, Blob y DNS | ACR Basic, Blob LRS y DNS privado pueden consumir crédito aunque el sitio no reciba visitas. Verifica las cuotas de tu suscripción y, tras conservar los resultados, retira los recursos piloto que ya no necesites. |
+| Modelos e imágenes | Blob publica solo los artefactos de modelos aprobados. Las fotos siguen en el bucket privado R2 de pruebas hasta validar un adaptador Blob con SAS y aislamiento por empresa. |
+| Correo, monitoreo y ML | Resend, UptimeRobot, DVC y MLflow/DagsHub se evalúan aparte de la migración de CI. No se crean Communication Services, Application Insights ni Azure Machine Learning en este piloto. |
+
+Azure Pipelines ejecuta Gitleaks, SBOM, auditoría npm, Vitest, Playwright de humo
+y regresión del modelo. CodeQL, DAST, pip-audit, paridad de navegador y la
+alerta UptimeRobot continúan en sus workflows actuales de GitHub. Registra en
+Jira la región, SKU, cuota disponible, coste estimado y consumo medido de
+cada recurso habilitado. Las alertas de presupuesto sirven para notificar.
+
+[Azure for Students](https://azure.microsoft.com/en-us/free/students) ·
+[Costes de Container Apps](https://learn.microsoft.com/azure/container-apps/billing) ·
+[Detención de PostgreSQL](https://learn.microsoft.com/en-us/azure/postgresql/configure-maintain/how-to-stop-server) ·
+[Conexiones federadas](https://learn.microsoft.com/en-us/azure/devops/pipelines/library/connect-to-azure)
