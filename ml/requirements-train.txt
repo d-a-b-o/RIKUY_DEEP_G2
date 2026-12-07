@@ -1,6 +1,6 @@
 # Entorno de entrenamiento separado del conversor TF.js.
 # Tras validar en tu GPU/Colab, guarda pip freeze en los artefactos del experimento.
-tensorflow>=2.21.0,<2.22
+tensorflow>=2.22.0,<2.23
 numpy>=2.5.5,<3
 pillow>=13,<14
 scikit-learn>=1.9.1,<2
